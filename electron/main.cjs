@@ -386,14 +386,14 @@ function psSingleQuote(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-// IPC: In-App Windows EXE Self-Update using PowerShell (cross-drive, space-safe, no stdin crash)
+// IPC: In-App Windows Setup Auto-Updater (runs downloaded NSIS Setup silently and relaunches app)
 ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   if (!isAllowedUpdateUrl(downloadUrl)) {
     throw new Error('Only official GitHub Releases HTTPS URLs are allowed for auto-update.');
   }
 
   const tempDir = app.getPath('temp');
-  const downloadedExe = path.join(tempDir, `TMS-Ultimate-update-${Date.now()}.exe`);
+  const downloadedExe = path.join(tempDir, `TMS-Ultimate-Setup-update-${Date.now()}.exe`);
 
   await downloadFileWithProgress(downloadUrl, downloadedExe, (prog) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -411,37 +411,51 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   }
   if (stat.size < 5 * 1024 * 1024 || header.toString('ascii') !== 'MZ') {
     fs.unlinkSync(downloadedExe);
-    throw new Error('Downloaded update file is incomplete or invalid. Please retry.');
+    throw new Error('Downloaded setup file is incomplete or invalid. Please retry.');
   }
 
-  const currentExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-  if (process.platform === 'win32' && currentExe.toLowerCase().endsWith('.exe')) {
-    const ps1Path = path.join(tempDir, `tms-self-update-${Date.now()}.ps1`);
-    const ps1Content = [
+  if (process.platform === 'win32') {
+    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+    const installedExe = process.execPath;
+    const ps1Path = path.join(tempDir, `tms-nsis-update-${Date.now()}.ps1`);
+
+    const ps1Lines = [
       '$ErrorActionPreference = "SilentlyContinue"',
-      `$src = ${psSingleQuote(downloadedExe)}`,
-      `$dst = ${psSingleQuote(currentExe)}`,
-      '$replaced = $false',
-      'Start-Sleep -Milliseconds 1500',
-      'for ($i = 0; $i -lt 40; $i++) {',
-      '  try {',
-      '    Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop',
-      '    $replaced = $true',
-      '    break',
-      '  } catch {',
+      `$installer = ${psSingleQuote(downloadedExe)}`,
+      `$installedExe = ${psSingleQuote(installedExe)}`,
+      `$appPid = ${Number(process.pid) || 0}`,
+      'if ($appPid -gt 0) {',
+      '  for ($i = 0; $i -lt 30; $i++) {',
+      '    if (-not (Get-Process -Id $appPid -ErrorAction SilentlyContinue)) { break }',
       '    Start-Sleep -Milliseconds 500',
       '  }',
       '}',
-      'if ($replaced) {',
-      '  Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue',
-      '  Start-Process -FilePath $dst',
-      '} else {',
-      '  Start-Process -FilePath $src',
-      '}',
-      'Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue',
-    ].join('\r\n');
+      'Start-Sleep -Milliseconds 600',
+    ];
 
-    fs.writeFileSync(ps1Path, ps1Content, 'utf8');
+    if (isPortable) {
+      // Upgrading from legacy portable EXE -> launch interactive Setup Wizard so user installs cleanly
+      ps1Lines.push('Start-Process -FilePath $installer');
+    } else {
+      // Already installed via NSIS Setup -> silent in-place upgrade into existing folder, then relaunch
+      ps1Lines.push(
+        'Start-Process -FilePath $installer -ArgumentList "/S" -Wait',
+        'Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
+        'Start-Sleep -Milliseconds 600',
+        '$fallbackExe = Join-Path $env:LOCALAPPDATA "Programs\\TMS Ultimate\\TMS Ultimate.exe"',
+        'if (Test-Path -LiteralPath $installedExe) {',
+        '  Start-Process -FilePath $installedExe',
+        '} elseif (Test-Path -LiteralPath $fallbackExe) {',
+        '  Start-Process -FilePath $fallbackExe',
+        '}'
+      );
+    }
+
+    ps1Lines.push(
+      'Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue'
+    );
+
+    fs.writeFileSync(ps1Path, ps1Lines.join('\r\n'), 'utf8');
     const child = spawn(
       'powershell.exe',
       [
@@ -469,7 +483,9 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
     return {
       ok: true,
       restarting: true,
-      message: 'Update downloaded. Restarting TMS Ultimate with the latest version...',
+      message: isPortable
+        ? 'Setup downloaded. Launching TMS Ultimate Setup Wizard...'
+        : 'Update downloaded. Installing update and restarting TMS Ultimate...',
     };
   }
 
@@ -477,7 +493,7 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   return {
     ok: true,
     restarting: false,
-    message: 'Update downloaded and launched.',
+    message: 'Setup downloaded and launched.',
   };
 });
 

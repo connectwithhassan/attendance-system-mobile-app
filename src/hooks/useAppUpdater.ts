@@ -168,7 +168,7 @@ export function useAppUpdater() {
           const exeUrl =
             manifest.latestExeUrl ||
             manifest.exeUrl ||
-            `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.exe`;
+            `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-Setup-latest.exe`;
           const hasUpdate = isRemoteNewer(latestVersion, latestBuild, APP_VERSION, APP_BUILD);
 
           const info: AppUpdateInfo = {
@@ -205,6 +205,7 @@ export function useAppUpdater() {
           assets.find((a) => a.name === 'TMS-Ultimate-latest.apk') ||
           assets.find((a) => a.name?.toLowerCase().endsWith('.apk'));
         const latestExeAsset =
+          assets.find((a) => a.name === 'TMS-Ultimate-Setup-latest.exe') ||
           assets.find((a) => a.name === 'TMS-Ultimate-latest.exe') ||
           assets.find((a) => a.name?.toLowerCase().endsWith('.exe'));
 
@@ -213,7 +214,7 @@ export function useAppUpdater() {
           `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.apk`;
         const exeUrl =
           latestExeAsset?.browser_download_url ||
-          `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.exe`;
+          `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-Setup-latest.exe`;
 
         const isNewer = isRemoteNewer(latestVersion, latestBuild, APP_VERSION, APP_BUILD);
 

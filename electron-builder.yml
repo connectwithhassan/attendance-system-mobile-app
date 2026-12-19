@@ -11,7 +11,17 @@ files:
 asar: true
 win:
   target:
-    - portable
+    - target: nsis
+      arch:
+        - x64
   icon: public/pwa-512x512.png
-portable:
-  artifactName: TMS-Ultimate-v${version}.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: TMS Ultimate
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  artifactName: TMS-Ultimate-Setup-v${version}.exe

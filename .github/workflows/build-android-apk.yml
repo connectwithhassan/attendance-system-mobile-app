@@ -222,8 +222,8 @@ jobs:
               tag: process.env.TAG,
               apkUrl: `https://github.com/${process.env.REPO}/releases/download/${process.env.TAG}/TMS-Ultimate-v${process.env.VERSION_NAME}.apk`,
               latestApkUrl: `https://github.com/${process.env.REPO}/releases/latest/download/TMS-Ultimate-latest.apk`,
-              exeUrl: `https://github.com/${process.env.REPO}/releases/download/${process.env.TAG}/TMS-Ultimate-v${process.env.VERSION_NAME}.exe`,
-              latestExeUrl: `https://github.com/${process.env.REPO}/releases/latest/download/TMS-Ultimate-latest.exe`,
+              exeUrl: `https://github.com/${process.env.REPO}/releases/download/${process.env.TAG}/TMS-Ultimate-Setup-v${process.env.VERSION_NAME}.exe`,
+              latestExeUrl: `https://github.com/${process.env.REPO}/releases/latest/download/TMS-Ultimate-Setup-latest.exe`,
               releaseUrl: `https://github.com/${process.env.REPO}/releases/tag/${process.env.TAG}`,
               notes: process.env.COMMIT_MSG || "Latest TMS Ultimate build",
               publishedAt: new Date().toISOString()
@@ -237,10 +237,10 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: TMS Ultimate ${{ steps.version.outputs.tag }}
           body: |
-            Automated **Android APK + Windows EXE** build for **TMS Ultimate** (`${{ steps.version.outputs.tag }}`, build `#${{ steps.version.outputs.version_code }}`).
+            Automated **Android APK + Windows Setup Installer** build for **TMS Ultimate** (`${{ steps.version.outputs.tag }}`, build `#${{ steps.version.outputs.version_code }}`).
 
             ### Downloads
-            - **Windows PC (`.exe`)**: Download **`TMS-Ultimate-latest.exe`** and double-click to run (portable, no setup required; connects directly to ZKTeco LAN port 4370).
+            - **Windows PC Setup (`.exe`)**: Download **`TMS-Ultimate-Setup-latest.exe`** and run the Setup Wizard to install TMS Ultimate with Desktop & Start Menu shortcuts (connects directly to ZKTeco LAN port 4370 and supports silent in-app auto-updates).
             - **Android Phone (`.apk`)**: Download **`TMS-Ultimate-latest.apk`** and tap to install or update in-place.
 
             ### Real-Time PC & Phone Sync
@@ -306,31 +306,36 @@ jobs:
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
           '
 
-      - name: Package Portable Windows EXE
+      - name: Package Windows NSIS Setup Installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win portable --x64 --publish never
+        run: npx electron-builder --win nsis --x64 --publish never
 
-      - name: Prepare Windows EXE release assets
+      - name: Prepare Windows Setup release assets
         env:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           mkdir -p release-out
-          EXE_FILE=$(find release-win -maxdepth 2 -type f -name "*.exe" | head -n 1)
+          EXE_FILE=$(find release-win -maxdepth 1 -type f -name "*Setup*.exe" | head -n 1)
           if [ -z "$EXE_FILE" ]; then
-            echo "ERROR: No .exe artifact found in release-win/"
+            EXE_FILE=$(find release-win -maxdepth 1 -type f -name "*.exe" | head -n 1)
+          fi
+          if [ -z "$EXE_FILE" ]; then
+            echo "ERROR: No Windows Setup .exe artifact found in release-win/"
             ls -la release-win || true
             exit 1
           fi
-          echo "Packaged Windows EXE: $EXE_FILE"
-          cp "$EXE_FILE" "release-out/TMS-Ultimate-v${VERSION_NAME}.exe"
+          echo "Packaged Windows Setup Installer: $EXE_FILE"
+          cp "$EXE_FILE" "release-out/TMS-Ultimate-Setup-v${VERSION_NAME}.exe"
+          cp "$EXE_FILE" "release-out/TMS-Ultimate-Setup-latest.exe"
           cp "$EXE_FILE" "release-out/TMS-Ultimate-latest.exe"
 
-      - name: Attach Windows EXE to GitHub Release
+      - name: Attach Windows Setup Installer to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           files: |
-            release-out/TMS-Ultimate-v${{ steps.version.outputs.version_name }}.exe
+            release-out/TMS-Ultimate-Setup-v${{ steps.version.outputs.version_name }}.exe
+            release-out/TMS-Ultimate-Setup-latest.exe
             release-out/TMS-Ultimate-latest.exe
           make_latest: true
