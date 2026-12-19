@@ -12,6 +12,12 @@ import {
 import type { EmployeeProfile, OfficialHoliday, PayrollPolicy, RawPunch } from '../types';
 import type { AppUpdateInfo, UpdateCheckStatus } from '../hooks/useAppUpdater';
 import { parseAttendanceImportFile } from '../engine/payrollEngine';
+import {
+  isRunningInsideAndroidApk,
+  syncZKTecoDevice,
+  type ZkDevicePunch,
+  type ZkDeviceUser,
+} from '../native/zktecoBridge';
 import { PWAInstallButton } from './PWAControls';
 
 interface DeviceAndSetupViewProps {
@@ -30,6 +36,7 @@ interface DeviceAndSetupViewProps {
     checkForUpdate: (explicitRepo?: string) => Promise<void>;
   };
   onUpdatePolicy: (patch: Partial<PayrollPolicy>) => void;
+  onDeviceSyncSuccess: (users: ZkDeviceUser[], punches: ZkDevicePunch[]) => void;
   onImportPunches: (punches: RawPunch[], detectedUserIds: number[], label: string) => void;
   onAddManualPunch: (userId: number, date: string, time: string) => void;
   onAddHoliday: (date: string, name: string) => void;
@@ -48,6 +55,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
   month,
   updater,
   onUpdatePolicy,
+  onDeviceSyncSuccess,
   onImportPunches,
   onAddManualPunch,
   onAddHoliday,
@@ -60,6 +68,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
 }) => {
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const isNativeAndroid = isRunningInsideAndroidApk();
 
   // Manual quick punch form
   const [punchUserId, setPunchUserId] = useState<string>(
@@ -82,23 +91,21 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
     setSyncing(true);
     setSyncMessage(null);
     try {
-      const res = await fetch('/api/zk/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ip: policy.deviceIp,
-          port: policy.devicePort,
-        }),
-      });
-      const data = await res.json();
+      const data = await syncZKTecoDevice(policy.deviceIp, policy.devicePort);
+      if (data.ok && (Array.isArray(data.users) || Array.isArray(data.punches))) {
+        onDeviceSyncSuccess(data.users ?? [], data.punches ?? []);
+      }
       setSyncMessage({
         ok: Boolean(data.ok),
-        text: data.message || 'Device check completed.',
+        text: data.message || 'Device sync completed.',
       });
-    } catch {
+    } catch (err) {
       setSyncMessage({
         ok: false,
-        text: 'Offline or server unreachable. You can still import attlog.dat / CSV files offline on Android.',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Device unreachable. Confirm phone is on office Wi-Fi or import attlog.dat / CSV.',
       });
     } finally {
       setSyncing(false);
@@ -150,7 +157,9 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
                 ZKTeco Biometric Sync
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Connect over LAN TCP/IP (Port 4370) or import ZKTeco USB attlog.dat / CSV offline
+                {isNativeAndroid
+                  ? 'Direct Android Wi-Fi socket (TCP/UDP Port 4370) · Or import USB attlog.dat / CSV'
+                  : 'Connect over LAN TCP/UDP (Port 4370) or import ZKTeco USB attlog.dat / CSV'}
               </p>
             </div>
             <Wifi className="h-5 w-5 shrink-0 text-teal-700" />
@@ -166,13 +175,13 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
                 type="text"
                 value={policy.deviceIp}
                 onChange={(e) => onUpdatePolicy({ deviceIp: e.target.value })}
-                placeholder="192.168.1.201"
+                placeholder="192.168.0.194"
                 className="h-11 w-full rounded-xl border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
               />
             </div>
             <div>
               <label htmlFor="zk-port" className="mb-1 block text-xs font-medium text-slate-600">
-                TCP Port
+                Port
               </label>
               <input
                 id="zk-port"
@@ -186,23 +195,23 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <button
               type="button"
               onClick={handleTestZkConnect}
               disabled={syncing}
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
             >
-              <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 shrink-0 ${syncing ? 'animate-spin' : ''}`} />
               <span>{syncing ? 'Connecting...' : 'Sync Device'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => punchFileRef.current?.click()}
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
-              <Upload className="h-4 w-4 text-teal-700" />
+              <Upload className="h-4 w-4 shrink-0 text-teal-700" />
               <span>Import attlog.dat / CSV</span>
             </button>
             <input

@@ -21,7 +21,7 @@ export const DEFAULT_POLICY: PayrollPolicy = {
   breakDeductionEnabled: true,
   breakDeductionHours: 0.75,
   breakShiftThresholdHours: 8,
-  deviceIp: '192.168.1.201',
+  deviceIp: '192.168.0.194',
   devicePort: 4370,
 };
 

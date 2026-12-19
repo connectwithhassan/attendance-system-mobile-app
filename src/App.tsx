@@ -41,6 +41,8 @@ import { EmployeeEditorSheet } from './components/EmployeeEditorSheet';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdater } from './hooks/useAppUpdater';
+import type { ZkDevicePunch, ZkDeviceUser } from './native/zktecoBridge';
+import type { DayOfWeekName } from './types';
 
 type NavTab = 'overview' | 'attendance' | 'employees' | 'payroll' | 'sync';
 
@@ -308,19 +310,184 @@ export default function App() {
     setToast('Holiday removed');
   };
 
+  const handleDeviceSyncSuccess = (users: ZkDeviceUser[], devicePunches: ZkDevicePunch[]) => {
+    setStore((prev) => {
+      const existingById = new Map<number, EmployeeProfile>(
+        prev.employees.map((e) => [e.userId, e])
+      );
+
+      // Merge real device users while keeping existing HR profile settings
+      const syncedEmployees: EmployeeProfile[] = [];
+      const seenUserIds = new Set<number>();
+
+      for (const u of users) {
+        if (!u || !Number.isFinite(u.userId) || u.userId <= 0 || seenUserIds.has(u.userId)) {
+          continue;
+        }
+        seenUserIds.add(u.userId);
+        const existing = existingById.get(u.userId);
+        if (existing) {
+          syncedEmployees.push({
+            ...existing,
+            name: u.name?.trim() || existing.name,
+          });
+        } else {
+          syncedEmployees.push({
+            userId: u.userId,
+            name: u.name?.trim() || `Employee #${u.userId}`,
+            department: 'General',
+            designation: 'Employee',
+            shiftHours: 8,
+            fixedSalaryCap: 0,
+            weeklyOffDay: 'None',
+            bonus: 0,
+            fine: 0,
+            loan: 0,
+          });
+        }
+      }
+
+      // Also include any user IDs that appeared only in attendance logs
+      for (const p of devicePunches) {
+        if (Number.isFinite(p.userId) && p.userId > 0 && !seenUserIds.has(p.userId)) {
+          seenUserIds.add(p.userId);
+          const existing = existingById.get(p.userId);
+          syncedEmployees.push(
+            existing ?? {
+              userId: p.userId,
+              name: `Employee #${p.userId}`,
+              department: 'General',
+              designation: 'Employee',
+              shiftHours: 8,
+              fixedSalaryCap: 0,
+              weeklyOffDay: 'None',
+              bonus: 0,
+              fine: 0,
+              loan: 0,
+            }
+          );
+        }
+      }
+
+      const finalEmployees =
+        syncedEmployees.length > 0
+          ? syncedEmployees.sort((a, b) => a.userId - b.userId)
+          : prev.employees;
+
+      const convertedPunches: RawPunch[] = devicePunches.map((p, idx) => ({
+        id: `zk_dev_${p.userId}_${p.timestamp}_${idx}`,
+        userId: p.userId,
+        timestamp: p.timestamp.slice(0, 16), // YYYY-MM-DDTHH:mm
+        source: 'zkteco',
+      }));
+
+      // Preserve manual punches while replacing old device/sample punches with fresh machine data
+      const manualPunches = prev.punches.filter((p) => p.source === 'manual');
+      const finalPunches =
+        convertedPunches.length > 0 ? [...convertedPunches, ...manualPunches] : prev.punches;
+
+      return {
+        ...prev,
+        employees: finalEmployees,
+        punches: finalPunches,
+        lastSyncAt: new Date().toISOString(),
+      };
+    });
+    setToast(`Synced ${users.length} employees & ${devicePunches.length} punches from ZKTeco`);
+  };
+
   const handleImportSettingsJson = (jsonText: string) => {
     try {
-      const parsed = JSON.parse(jsonText) as Partial<UserSettingsJsonExport>;
-      if (!Array.isArray(parsed.employees)) {
-        throw new Error('Invalid user_settings.json structure');
+      const parsed = JSON.parse(jsonText) as
+        | Partial<UserSettingsJsonExport>
+        | Record<string, Record<string, unknown>>;
+
+      // Format A: TMS Android backup JSON ({ employees: [...], adjustments, policy })
+      if (Array.isArray((parsed as Partial<UserSettingsJsonExport>).employees)) {
+        const p = parsed as Partial<UserSettingsJsonExport>;
+        setStore((prev) => ({
+          ...prev,
+          employees: [...p.employees!].sort((a, b) => a.userId - b.userId),
+          adjustments: p.adjustments ?? prev.adjustments,
+          policy: p.policy ? { ...prev.policy, ...p.policy } : prev.policy,
+        }));
+        setToast(`Restored ${p.employees!.length} employee profiles from user_settings.json`);
+        return;
       }
-      setStore((prev) => ({
-        ...prev,
-        employees: [...parsed.employees!].sort((a, b) => a.userId - b.userId),
-        adjustments: parsed.adjustments ?? prev.adjustments,
-        policy: parsed.policy ? { ...prev.policy, ...parsed.policy } : prev.policy,
-      }));
-      setToast(`Restored ${parsed.employees.length} employee profiles from user_settings.json`);
+
+      // Format B: Python Desktop TMS Ultimate user_settings.json ({ "1": { department, shift_hrs, salary, off_day, bonus, fine, loan, manual_entries } })
+      const entries = Object.entries(parsed as Record<string, Record<string, unknown>>).filter(
+        ([k, v]) => /^\d+$/.test(k) && v && typeof v === 'object'
+      );
+      if (entries.length === 0) {
+        throw new Error('Unrecognized user_settings.json format');
+      }
+
+      setStore((prev) => {
+        const byId = new Map(prev.employees.map((e) => [e.userId, e]));
+        const nextAdjustments = { ...prev.adjustments };
+
+        for (const [uidStr, sd] of entries) {
+          const uid = Number(uidStr);
+          const existing = byId.get(uid);
+          const offDayRaw = String(sd.off_day ?? existing?.weeklyOffDay ?? 'None') as DayOfWeekName;
+          byId.set(uid, {
+            userId: uid,
+            name: existing?.name || String(sd.name ?? `Employee #${uid}`),
+            department: String(sd.department ?? existing?.department ?? 'General'),
+            designation: String(sd.designation ?? existing?.designation ?? 'Employee'),
+            shiftHours: Number(sd.shift_hrs ?? existing?.shiftHours ?? 8) || 8,
+            fixedSalaryCap: Number(sd.salary ?? existing?.fixedSalaryCap ?? 0) || 0,
+            weeklyOffDay: offDayRaw,
+            bonus: Number(sd.bonus ?? existing?.bonus ?? 0) || 0,
+            fine: Number(sd.fine ?? existing?.fine ?? 0) || 0,
+            loan: Number(sd.loan ?? existing?.loan ?? 0) || 0,
+          });
+
+          const manualEntries = sd.manual_entries as Record<string, Record<string, string>> | undefined;
+          if (manualEntries && typeof manualEntries === 'object') {
+            for (const [dt, mv] of Object.entries(manualEntries)) {
+              const key = getAdjustmentKey(uid, dt);
+              if (mv.type === 'Fixed' && mv.val) {
+                const parts = mv.val.split('-').map((s) => s.trim()).filter(Boolean);
+                nextAdjustments[key] = {
+                  userId: uid,
+                  date: dt,
+                  mode: 'MANUAL_PUNCHES',
+                  punches: parts,
+                  reason: 'Imported desktop fixed checkout',
+                  updatedAt: new Date().toISOString(),
+                };
+              } else if (mv.type === 'WFH') {
+                nextAdjustments[key] = {
+                  userId: uid,
+                  date: dt,
+                  mode: 'WFH',
+                  punches: [],
+                  reason: `WFH ${mv.start || ''}-${mv.end || ''}`.trim(),
+                  updatedAt: new Date().toISOString(),
+                };
+              } else if (mv.type === 'Leave') {
+                nextAdjustments[key] = {
+                  userId: uid,
+                  date: dt,
+                  mode: 'PAID_LEAVE',
+                  punches: [],
+                  reason: mv.reason || 'Approved Leave',
+                  updatedAt: new Date().toISOString(),
+                };
+              }
+            }
+          }
+        }
+
+        return {
+          ...prev,
+          employees: Array.from(byId.values()).sort((a, b) => a.userId - b.userId),
+          adjustments: nextAdjustments,
+        };
+      });
+      setToast(`Imported ${entries.length} desktop profiles from user_settings.json`);
     } catch {
       setToast('Could not parse user_settings.json file.');
     }
@@ -331,12 +498,25 @@ export default function App() {
       const parsed = JSON.parse(jsonText);
       if (!Array.isArray(parsed)) throw new Error('Expected JSON array');
       const cleaned: OfficialHoliday[] = parsed
-        .filter((item) => item && typeof item.date === 'string' && typeof item.name === 'string')
-        .map((item, idx) => ({
-          id: item.id || `hol_imp_${Date.now()}_${idx}`,
-          date: item.date,
-          name: item.name,
-        }));
+        .map((item, idx) => {
+          // Support Python desktop ["2026-08-14", ...] OR object [{ date, name }]
+          if (typeof item === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.trim())) {
+            return {
+              id: `hol_imp_${Date.now()}_${idx}`,
+              date: item.trim(),
+              name: 'Official Holiday',
+            };
+          }
+          if (item && typeof item.date === 'string') {
+            return {
+              id: item.id || `hol_imp_${Date.now()}_${idx}`,
+              date: item.date,
+              name: typeof item.name === 'string' && item.name ? item.name : 'Official Holiday',
+            };
+          }
+          return null;
+        })
+        .filter((h): h is OfficialHoliday => h !== null);
       setStore((prev) => ({ ...prev, holidays: cleaned }));
       setToast(`Imported ${cleaned.length} holidays from holidays.json`);
     } catch {
@@ -420,7 +600,7 @@ export default function App() {
         {/* Main Workspace */}
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Compact Top App Bar (Mobile 54px / Desktop 64px) */}
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-md lg:h-16 lg:gap-8 lg:px-8">
+          <header className="sticky top-0 z-30 flex min-h-14 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 pt-safe backdrop-blur-md lg:h-16 lg:gap-8 lg:px-8">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 font-display text-xs font-bold text-white lg:hidden">
                 T
@@ -431,13 +611,13 @@ export default function App() {
               </span>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <input
                 type="month"
                 aria-label="Select payroll month"
                 value={store.selectedMonth}
                 onChange={(e) => handleMonthChange(e.target.value)}
-                className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2.5 font-mono text-xs font-medium text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:h-10 sm:px-3"
+                className="h-9 w-[142px] rounded-lg border border-slate-200 bg-slate-50 px-2 font-mono text-xs font-medium text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:h-10 sm:w-auto sm:px-3"
               />
               <button
                 type="button"
@@ -510,6 +690,7 @@ export default function App() {
                 month={store.selectedMonth}
                 updater={updater}
                 onUpdatePolicy={handleUpdatePolicy}
+                onDeviceSyncSuccess={handleDeviceSyncSuccess}
                 onImportPunches={handleImportPunches}
                 onAddManualPunch={handleAddManualPunch}
                 onAddHoliday={handleAddHoliday}

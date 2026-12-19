@@ -65,7 +65,7 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure Android version, cleartext LAN traffic, and launcher icons
+      - name: Configure Android native ZKTeco plugin, status bar insets, version, and launcher icons
         env:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
@@ -81,7 +81,13 @@ jobs:
             gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${process.env.VERSION_NAME}"`);
             fs.writeFileSync(gradlePath, gradle, "utf8");
 
-            // 2. Allow local LAN HTTP traffic in AndroidManifest.xml (for office ZKTeco bridges)
+            // 2. Copy native ZKTecoPlugin.java and MainActivity.java (handles direct Wi-Fi TCP/UDP port 4370 & Android 15/16 status bar insets)
+            const javaPkgDir = "android/app/src/main/java/com/tmsultimate/payroll";
+            fs.mkdirSync(javaPkgDir, { recursive: true });
+            fs.copyFileSync("android-native/ZKTecoPlugin.java", path.join(javaPkgDir, "ZKTecoPlugin.java"));
+            fs.copyFileSync("android-native/MainActivity.java", path.join(javaPkgDir, "MainActivity.java"));
+
+            // 3. Configure AndroidManifest.xml with cleartext LAN traffic & network permissions
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let manifest = fs.readFileSync(manifestPath, "utf8");
             if (!manifest.includes("usesCleartextTraffic")) {
@@ -90,9 +96,21 @@ jobs:
                 "<application\n        android:usesCleartextTraffic=\"true\""
               );
             }
+            for (const perm of [
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.ACCESS_WIFI_STATE",
+            ]) {
+              if (!manifest.includes(perm)) {
+                manifest = manifest.replace(
+                  "<application",
+                  `<uses-permission android:name="${perm}" />\n    <application`
+                );
+              }
+            }
             fs.writeFileSync(manifestPath, manifest, "utf8");
 
-            // 3. Copy TMS Ultimate brand icons into Android launcher mipmap folders
+            // 4. Copy TMS Ultimate brand icons into Android launcher mipmap folders
             const resDir = "android/app/src/main/res";
             const srcIcon = fs.existsSync("public/pwa-512x512.png")
               ? "public/pwa-512x512.png"
@@ -116,7 +134,7 @@ jobs:
                 }
               }
             }
-            console.log("Android project configured for v" + process.env.VERSION_NAME);
+            console.log("Android native ZKTeco plugin & UI insets configured for v" + process.env.VERSION_NAME);
           '
 
       - name: Detect APK signing configuration

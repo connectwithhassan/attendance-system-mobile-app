@@ -1,0 +1,985 @@
+import os
+import json
+import calendar
+from datetime import datetime
+import tkinter as tk
+from tkinter import ttk, messagebox, simpledialog
+from PIL import Image, ImageTk
+import pandas as pd
+from zk import ZK
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet
+
+
+class ZKApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title('TMS Ultimate (Weekly Offs Per Week)')
+        self.root.geometry('1350x780')
+
+        import sys
+        if getattr(sys, 'frozen', False):
+            self.base_dir = os.path.dirname(sys.executable)
+        else:
+            self.base_dir = os.path.dirname(os.path.abspath(__file__))
+
+        self.user_map = {}
+        self.settings_file = os.path.join(self.base_dir, 'user_settings.json')
+        self.holidays_file = os.path.join(self.base_dir, 'holidays.json')
+
+        self.local_settings = self.load_json(self.settings_file)
+        self.holidays = self.load_json(self.holidays_file)
+        if not isinstance(self.holidays, list):
+            self.holidays = []
+
+        frame_top = tk.Frame(root)
+        frame_top.pack(pady=10)
+
+        logo_path = os.path.join(self.base_dir, 'logo.png')
+        if os.path.exists(logo_path):
+            try:
+                original_img = Image.open(logo_path)
+                resized_img = original_img.resize((80, 80), Image.Resampling.LANCZOS)
+                self.logo_img = ImageTk.PhotoImage(resized_img)
+                tk.Label(frame_top, image=self.logo_img).pack(side=tk.LEFT, padx=20)
+            except Exception:
+                pass
+
+        tk.Label(frame_top, text='TMS Payroll & Attendance System', font=('Arial', 16, 'bold'), fg='#333').pack(side=tk.LEFT)
+
+        frame_controls = tk.Frame(root, width=320)
+        frame_controls.pack(side=tk.LEFT, fill=tk.Y, padx=15, pady=10)
+
+        tk.Label(frame_controls, text='1. Connection', font=('Arial', 10, 'bold')).pack(anchor='w')
+        tk.Label(frame_controls, text='Device IP:').pack(anchor='w')
+        self.ip_entry = tk.Entry(frame_controls)
+        self.ip_entry.insert(0, '192.168.0.194')
+        self.ip_entry.pack(fill=tk.X)
+
+        tk.Button(frame_controls, text='Load Employees', bg='#FF9800', fg='white', command=self.load_users_from_device).pack(fill=tk.X, pady=5)
+
+        tk.Frame(frame_controls, height=2, bg='#ddd').pack(fill=tk.X, pady=10)
+
+        tk.Label(frame_controls, text='2. Select Month & Year', font=('Arial', 10, 'bold')).pack(anchor='w')
+        f_date = tk.Frame(frame_controls)
+        f_date.pack(fill=tk.X)
+
+        current_year = datetime.now().year
+        self.year_cb = ttk.Combobox(f_date, values=[current_year, current_year - 1], width=10)
+        self.year_cb.current(0)
+        self.year_cb.pack(side=tk.LEFT)
+
+        self.month_cb = ttk.Combobox(f_date, values=list(calendar.month_name)[1:], width=15)
+        self.month_cb.current(datetime.now().month - 1)
+        self.month_cb.pack(side=tk.LEFT, padx=5)
+
+        tk.Label(frame_controls, text='Select Employee:').pack(anchor='w', pady=(5, 0))
+        self.employee_cb = ttk.Combobox(frame_controls, values=['All Employees'], state='readonly')
+        self.employee_cb.set('All Employees')
+        self.employee_cb.pack(fill=tk.X, pady=5)
+
+        tk.Button(frame_controls, text='Manage Official Holidays', bg='#0078D7', fg='white', command=self.open_holiday_manager).pack(fill=tk.X, pady=5)
+
+        tk.Frame(frame_controls, height=2, bg='#ddd').pack(fill=tk.X, pady=10)
+
+        tk.Label(frame_controls, text='3. Generate Reports', font=('Arial', 10, 'bold')).pack(anchor='w')
+        self.format_cb = ttk.Combobox(frame_controls, values=['Excel (.xlsx)', 'PDF (.pdf)'], state='readonly')
+        self.format_cb.current(0)
+        self.format_cb.pack(fill=tk.X, pady=5)
+
+        tk.Button(frame_controls, text='Generate Attendance Report', bg='#4CAF50', fg='white', command=self.generate_attendance_report).pack(fill=tk.X, pady=5)
+        tk.Button(frame_controls, text='Generate Salary / Payroll Report', bg='#2196F3', fg='white', command=self.generate_salary_report).pack(fill=tk.X, pady=5)
+
+        self.status_label = tk.Label(frame_controls, text='Ready', fg='gray', wraplength=280)
+        self.status_label.pack(side=tk.BOTTOM, pady=10)
+
+        frame_table = tk.Frame(root)
+        frame_table.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        tk.Label(frame_table, text='Employee Settings (Double-click to Fix Checkouts)', font=('Arial', 10, 'bold'), fg='#0078D7').pack(anchor='w')
+
+        cols = ('ID', 'Name', 'Dept', 'Desig', 'Shift Hrs', 'Sal Cap', 'Weekly Off', 'Bonus', 'Fine', 'Loan')
+        self.tree = ttk.Treeview(frame_table, columns=cols, show='headings')
+
+        for c in cols:
+            self.tree.heading(c, text=c)
+            if c == 'Name':
+                w = 120
+            elif c in ('Dept', 'Desig'):
+                w = 90
+            else:
+                w = 70
+
+            if c == 'Name':
+                anchor = 'w'
+            else:
+                anchor = 'center'
+
+            self.tree.column(c, width=w, anchor=anchor)
+
+        sb = ttk.Scrollbar(frame_table, orient=tk.VERTICAL, command=self.tree.yview)
+        self.tree.configure(yscroll=sb.set)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        self.tree.bind('<Double-1>', self.on_double_click)
+
+    def load_json(self, f):
+        if os.path.exists(f):
+            try:
+                with open(f, 'r', encoding='utf-8') as fp:
+                    return json.load(fp)
+            except Exception:
+                pass
+        if f == self.holidays_file:
+            return []
+        return {}
+
+    def save_json(self, f, data):
+        try:
+            with open(f, 'w', encoding='utf-8') as fp:
+                json.dump(data, fp, indent=4)
+        except Exception as e:
+            messagebox.showerror('Error', f'Failed to save {f}: {e}')
+
+    def open_holiday_manager(self):
+        win = tk.Toplevel(self.root)
+        win.title('Official Holidays')
+        win.geometry('300x400')
+
+        lb = tk.Listbox(win)
+        lb.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        for h in sorted(self.holidays):
+            lb.insert(tk.END, h)
+
+        f = tk.Frame(win)
+        f.pack(pady=5)
+
+        e = tk.Entry(f, width=15)
+        e.pack(side=tk.LEFT, padx=5)
+        e.insert(0, datetime.now().strftime('%Y-%m-%d'))
+
+        def add():
+            d = e.get().strip()
+            if d and (d not in self.holidays):
+                self.holidays.append(d)
+                self.save_json(self.holidays_file, self.holidays)
+                lb.insert(tk.END, d)
+
+        def rem():
+            s = lb.curselection()
+            if s:
+                v = lb.get(s[0])
+                if v in self.holidays:
+                    self.holidays.remove(v)
+                    self.save_json(self.holidays_file, self.holidays)
+                    lb.delete(s[0])
+
+        tk.Button(f, text='Add', bg='green', fg='white', command=add).pack(side=tk.LEFT, padx=2)
+        tk.Button(f, text='Delete', bg='red', fg='white', command=rem).pack(side=tk.LEFT, padx=2)
+
+    def on_double_click(self, event):
+        item = self.tree.selection()[0]
+        vals = self.tree.item(item, 'values')
+        uid, name = vals[0], vals[1]
+
+        sd = self.local_settings.get(uid, {})
+        win = tk.Toplevel(self.root)
+        win.title(f'Settings - {name}')
+        win.geometry('650x750')
+
+        notebook = ttk.Notebook(win)
+        notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        # Tab 1: Settings
+        tab1 = ttk.Frame(notebook)
+        notebook.add(tab1, text='1. Employee & Payroll Settings')
+
+        labels = [
+            ('Department:', 'department', 'e_dept', 'General'),
+            ('Designation:', 'designation', 'e_des', 'Employee'),
+            ('Shift Hours (e.g. 7.25):', 'shift_hrs', 'e_hrs', '8'),
+            ('Salary Cap:', 'salary', 'e_sal', '0'),
+            ('Bonus:', 'bonus', 'e_bonus', '0'),
+            ('Fine/Penalty:', 'fine', 'e_fine', '0'),
+            ('Loan Deduction:', 'loan', 'e_loan', '0')
+        ]
+
+        entries = {}
+        for idx, (lbl, key, varname, default) in enumerate(labels):
+            tk.Label(tab1, text=lbl).grid(row=idx, column=0, sticky='w', padx=5, pady=5)
+            e = tk.Entry(tab1)
+            e.insert(0, str(sd.get(key, default)))
+            e.grid(row=idx, column=1, sticky='ew', padx=5, pady=5)
+            entries[varname] = e
+
+        tk.Label(tab1, text='Weekly Off Day:').grid(row=len(labels), column=0, sticky='w', padx=5, pady=5)
+        cb_off = ttk.Combobox(tab1, values=['None', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], state='readonly')
+        cb_off.set(sd.get('off_day', 'None'))
+        cb_off.grid(row=len(labels), column=1, sticky='ew', padx=5, pady=5)
+
+        # Tab 2: Fix Checkouts
+        tab2 = ttk.Frame(notebook)
+        notebook.add(tab2, text='2. Fix Missing Checkouts')
+
+        f_top = tk.Frame(tab2)
+        f_top.pack(fill=tk.X, pady=5)
+
+        tk.Label(f_top, text='Select Date:').pack(side=tk.LEFT)
+        date_cb = ttk.Combobox(f_top, state='readonly', width=15)
+        date_cb.pack(side=tk.LEFT, padx=5)
+
+        lbl_status = tk.Label(tab2, text='Status: Ready', fg='gray')
+        lbl_status.pack(pady=5)
+
+        f_punch = tk.Frame(tab2)
+        f_punch.pack(pady=5)
+
+        tk.Label(f_punch, text='Check-In:').grid(row=0, column=0, padx=5)
+        e_in = tk.Entry(f_punch, width=10)
+        e_in.grid(row=0, column=1, padx=5)
+
+        tk.Label(f_punch, text='Check-Out:').grid(row=0, column=2, padx=5)
+        e_out = tk.Entry(f_punch, width=10)
+        e_out.grid(row=0, column=3, padx=5)
+
+        manual_entries = sd.get('manual_entries', {})
+        cached_punches = []
+
+        def get_attendance_cache():
+            lbl_status.config(text='Fetching device data...', fg='blue')
+            win.update()
+            try:
+                zk = ZK(self.ip_entry.get().strip(), port=4370, timeout=5)
+                conn = zk.connect()
+                att = conn.get_attendance()
+                conn.disconnect()
+                p = [a.timestamp for a in att if str(a.user_id) == str(uid)]
+                lbl_status.config(text='Data Cached', fg='green')
+                return p
+            except Exception as ex:
+                lbl_status.config(text=f'Error: {ex}', fg='red')
+                return []
+
+        def check_punches(dt_str):
+            nonlocal cached_punches
+            if not cached_punches:
+                cached_punches = get_attendance_cache()
+
+            punches = [t.strftime('%H:%M') for t in cached_punches if t.strftime('%Y-%m-%d') == dt_str]
+            if not punches:
+                lbl_status.config(text='Absent', fg='red')
+            else:
+                lbl_status.config(text=f'Found {len(punches)} punches', fg='green')
+
+            e_in.delete(0, tk.END)
+            e_out.delete(0, tk.END)
+
+            if dt_str in manual_entries and manual_entries[dt_str].get('type') == 'Fixed':
+                v = manual_entries[dt_str].get('val', '').split('-')
+                if len(v) == 2:
+                    e_in.insert(0, v[0])
+                    e_out.insert(0, v[1])
+                    return
+
+            if len(punches) >= 2:
+                e_in.insert(0, sorted(punches)[0])
+                e_out.insert(0, sorted(punches)[-1])
+            elif len(punches) == 1:
+                e_in.insert(0, punches[0])
+
+        tk.Button(f_top, text='Load Punches', bg='#FF9800', fg='white', command=lambda: check_punches(date_cb.get())).pack(side=tk.LEFT, padx=5)
+
+        def save_fix():
+            dt = date_cb.get()
+            sin = e_in.get().strip()
+            sout = e_out.get().strip()
+            if dt and sin and sout:
+                manual_entries[dt] = {'type': 'Fixed', 'val': f'{sin}-{sout}'}
+                lbl_status.config(text='Saved Fixed Punch', fg='green')
+
+        tk.Button(tab2, text='Save This Fix', bg='green', fg='white', command=save_fix).pack(pady=5)
+
+        # Tab 3: WFH & Leaves
+        tab3 = ttk.Frame(notebook)
+        notebook.add(tab3, text='3. WFH & Leaves')
+
+        f_wfh = tk.Frame(tab3)
+        f_wfh.pack(fill=tk.X, pady=5)
+
+        tk.Label(f_wfh, text='Date:').grid(row=0, column=0, padx=5, pady=5)
+        e_wfh_date = tk.Entry(f_wfh, width=12)
+        e_wfh_date.insert(0, datetime.now().strftime('%Y-%m-%d'))
+        e_wfh_date.grid(row=0, column=1, padx=5, pady=5)
+
+        tk.Label(f_wfh, text='Type:').grid(row=0, column=2, padx=5, pady=5)
+        type_var = tk.StringVar(value='Work From Home')
+        cb_type = ttk.Combobox(f_wfh, textvariable=type_var, values=['Work From Home', 'Leave Reason'], state='readonly', width=15)
+        cb_type.grid(row=0, column=3, padx=5, pady=5)
+
+        lbl_reason = tk.Label(f_wfh, text='Reason:')
+        lbl_reason.grid(row=1, column=0, padx=5, pady=5)
+        e_reason = tk.Entry(f_wfh, width=20)
+        e_reason.grid(row=1, column=1, columnspan=3, sticky='ew', padx=5, pady=5)
+
+        lbl_start = tk.Label(f_wfh, text='Start:')
+        lbl_start.grid(row=2, column=0, padx=5, pady=5)
+        e_wfh_start = tk.Entry(f_wfh, width=10)
+        e_wfh_start.insert(0, '09:00')
+        e_wfh_start.grid(row=2, column=1, padx=5, pady=5)
+
+        lbl_end = tk.Label(f_wfh, text='End:')
+        lbl_end.grid(row=2, column=2, padx=5, pady=5)
+        e_wfh_end = tk.Entry(f_wfh, width=10)
+        e_wfh_end.insert(0, '18:00')
+        e_wfh_end.grid(row=2, column=3, padx=5, pady=5)
+
+        def toggle_input(event=None):
+            if type_var.get() == 'Work From Home':
+                e_reason.config(state='disabled')
+                e_wfh_start.config(state='normal')
+                e_wfh_end.config(state='normal')
+            else:
+                e_reason.config(state='normal')
+                e_wfh_start.config(state='disabled')
+                e_wfh_end.config(state='disabled')
+
+        cb_type.bind('<<ComboboxSelected>>', toggle_input)
+        toggle_input()
+
+        lb_wfh = tk.Listbox(tab3, height=8)
+        lb_wfh.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+
+        def refresh_list():
+            lb_wfh.delete(0, tk.END)
+            for dk in sorted(manual_entries.keys()):
+                dv = manual_entries[dk]
+                t = dv.get('type', '')
+                if t == 'WFH':
+                    disp = f"{dk} | WFH: {dv.get('start')} - {dv.get('end')}"
+                elif t == 'Fixed':
+                    disp = f"{dk} | Fixed: {dv.get('val')}"
+                elif t == 'Leave':
+                    disp = f"{dk} | Leave: {dv.get('reason')}"
+                else:
+                    disp = f"{dk} | {t}"
+                lb_wfh.insert(tk.END, disp)
+
+        refresh_list()
+
+        def add_entry():
+            dt = e_wfh_date.get().strip()
+            t = type_var.get()
+            if dt:
+                if t == 'Work From Home':
+                    manual_entries[dt] = {'type': 'WFH', 'start': e_wfh_start.get().strip(), 'end': e_wfh_end.get().strip()}
+                else:
+                    manual_entries[dt] = {'type': 'Leave', 'reason': e_reason.get().strip()}
+                refresh_list()
+
+        def del_entry():
+            sel = lb_wfh.curselection()
+            if sel:
+                txt = lb_wfh.get(sel[0])
+                dk = txt.split(' | ')[0]
+                if dk in manual_entries:
+                    del manual_entries[dk]
+                    refresh_list()
+
+        f_btn = tk.Frame(tab3)
+        f_btn.pack(pady=5)
+        tk.Button(f_btn, text='Add Entry', bg='green', fg='white', command=add_entry).pack(side=tk.LEFT, padx=5)
+        tk.Button(f_btn, text='Delete Selected', bg='red', fg='white', command=del_entry).pack(side=tk.LEFT, padx=5)
+
+        # Populate date_cb for Tab 2
+        yr = int(self.year_cb.get())
+        mo = list(calendar.month_name).index(self.month_cb.get())
+        days_in_month = calendar.monthrange(yr, mo)[1]
+        dates_list = [f'{yr}-{mo:02d}-{d:02d}' for d in range(1, days_in_month + 1)]
+        date_cb['values'] = dates_list
+        if dates_list:
+            date_cb.current(0)
+            check_punches(dates_list[0])
+
+        def save():
+            self.tree.item(item, values=(
+                uid,
+                name,
+                entries['e_dept'].get(),
+                entries['e_des'].get(),
+                entries['e_hrs'].get(),
+                entries['e_sal'].get(),
+                cb_off.get(),
+                entries['e_bonus'].get(),
+                entries['e_fine'].get(),
+                entries['e_loan'].get()
+            ))
+
+            if uid not in self.local_settings:
+                self.local_settings[uid] = {}
+
+            self.local_settings[uid].update({
+                'department': entries['e_dept'].get(),
+                'designation': entries['e_des'].get(),
+                'shift_hrs': entries['e_hrs'].get(),
+                'salary': entries['e_sal'].get(),
+                'off_day': cb_off.get(),
+                'bonus': entries['e_bonus'].get(),
+                'fine': entries['e_fine'].get(),
+                'loan': entries['e_loan'].get(),
+                'manual_entries': manual_entries
+            })
+
+            self.save_json(self.settings_file, self.local_settings)
+            win.destroy()
+
+        tk.Button(win, text='Save Settings', bg='green', fg='white', font=('Arial', 11, 'bold'), command=save).pack(fill=tk.X, padx=10, pady=10)
+
+    def load_users_from_device(self):
+        self.status_label.config(text='Connecting...', fg='blue')
+        self.root.update()
+
+        try:
+            zk = ZK(self.ip_entry.get().strip(), port=4370, timeout=10)
+            conn = zk.connect()
+            users = conn.get_users()
+            conn.disconnect()
+
+            self.tree.delete(*self.tree.get_children())
+            self.user_map = {}
+            el = ['All Employees']
+
+            users.sort(key=lambda u: int(u.user_id) if str(u.user_id).isdigit() else str(u.user_id))
+
+            for u in users:
+                uid = str(u.user_id)
+                name = u.name
+                self.user_map[uid] = name
+                el.append(f'{uid} - {name}')
+
+                s = self.local_settings.get(uid, {})
+                self.tree.insert('', tk.END, values=(
+                    uid,
+                    name,
+                    s.get('department', 'General'),
+                    s.get('designation', 'Employee'),
+                    s.get('shift_hrs', '8'),
+                    s.get('salary', '0'),
+                    s.get('off_day', 'None'),
+                    s.get('bonus', '0'),
+                    s.get('fine', '0'),
+                    s.get('loan', '0')
+                ))
+
+            self.employee_cb['values'] = el
+            self.employee_cb.current(0)
+            self.status_label.config(text=f'Loaded {len(users)} users', fg='green')
+            messagebox.showinfo('Success', 'Users Loaded Successfully.')
+        except Exception as e:
+            self.status_label.config(text=f'Error: {e}', fg='red')
+            messagebox.showerror('Error', f'Connection failed: {e}')
+
+    def show_error_window(self, errors):
+        win = tk.Toplevel(self.root)
+        win.title('Validation Errors')
+        win.geometry('450x400')
+
+        tk.Label(win, text='Cannot Generate Report', font=('Arial', 12, 'bold'), fg='red').pack(pady=10)
+        tk.Label(win, text='Missing Checkouts detected. Please Fix:').pack(anchor='w', padx=10)
+
+        f = tk.Frame(win)
+        f.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+
+        sb = ttk.Scrollbar(f)
+        sb.pack(side=tk.RIGHT, fill=tk.Y)
+
+        txt = tk.Text(f, yscrollcommand=sb.set)
+        txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb.config(command=txt.yview)
+
+        txt.insert(tk.END, '\n'.join(errors))
+        txt.config(state='disabled')
+
+        tk.Button(win, text='Close', bg='gray', fg='white', command=win.destroy).pack(pady=10)
+
+    def fetch_attendance_data(self):
+        settings_map = {}
+        d_map = {}
+
+        for item in self.tree.get_children():
+            v = self.tree.item(item, 'values')
+            uid = v[0]
+            sd = self.local_settings.get(uid, {})
+
+            try:
+                shift_h = float(v[4])
+            except ValueError:
+                shift_h = 8.0
+
+            settings_map[uid] = {
+                'Name': v[1],
+                'Dept': v[2],
+                'Designation': v[3],
+                'ShiftHrs': shift_h,
+                'Salary': float(v[5]) if v[5].isdigit() else 0.0,
+                'OffDay': v[6],
+                'Bonus': float(v[7]) if v[7].isdigit() else 0.0,
+                'Fine': float(v[8]) if v[8].isdigit() else 0.0,
+                'Loan': float(v[9]) if v[9].isdigit() else 0.0,
+                'ManualEntries': sd.get('manual_entries', {})
+            }
+            d_map[uid] = v[1]
+
+        sel = self.employee_cb.get()
+        if sel != 'All Employees':
+            t_uid = sel.split(' - ')[0]
+        else:
+            t_uid = 'All_Employees'
+
+        name_slug = sel.replace(' ', '_')
+        ip = self.ip_entry.get().strip()
+        yr = int(self.year_cb.get())
+        mo = list(calendar.month_name).index(self.month_cb.get())
+
+        self.status_label.config(text='Downloading & Validating...', fg='blue')
+        self.root.update()
+
+        try:
+            zk = ZK(ip, port=4370, timeout=10)
+            conn = zk.connect()
+            att = conn.get_attendance()
+            conn.disconnect()
+
+            p = {}
+            for a in att:
+                k = str(a.user_id)
+                if k not in p:
+                    p[k] = []
+                p[k].append(a.timestamp)
+
+            self.status_label.config(text='Data Fetched', fg='green')
+            return settings_map, d_map, t_uid, name_slug, yr, mo, p
+        except Exception as e:
+            self.status_label.config(text=f'Error: {e}', fg='red')
+            messagebox.showerror('Error', f'Device Connection Failed: {e}')
+            return None
+
+    def calculate_stats(self, uid, sett_map, d_map, holidays, yr, mo, p):
+        s = sett_map[uid]
+        days_n = calendar.monthrange(yr, mo)[1]
+
+        working_days_count = 0
+        monthly_off_count = 0
+
+        for d in range(1, days_n + 1):
+            dt = datetime(yr, mo, d)
+            dn = dt.strftime('%A')
+            if dn == 'Sunday' or (s['OffDay'] != 'None' and dn == s['OffDay']):
+                monthly_off_count += 1
+            else:
+                working_days_count += 1
+
+        shift_hrs = s['ShiftHrs']
+        assigned_hrs = working_days_count * shift_hrs
+
+        machine_hrs_sec = 0
+        total_zero_days = 0
+        present_working_days = 0
+        daily_logs = []
+
+        for d in range(1, days_n + 1):
+            day_logs_start = len(daily_logs)
+            dt = datetime(yr, mo, d)
+            d_str = dt.strftime('%Y-%m-%d')
+            d_name = dt.strftime('%A')
+
+            k = p.get(uid, [])
+            total_day_sec = 0
+            is_present = False
+
+            ent = s['ManualEntries'].get(d_str, {})
+            if ent:
+                status = ''
+                cin, cout = '', ''
+                reason = ''
+
+                if ent.get('type') == 'Fixed':
+                    status = 'Present (Fixed)'
+                    v = ent.get('val', '').split('-')
+                    if len(v) == 2:
+                        cin, cout = v[0], v[1]
+                        t1 = datetime.strptime(cin, '%H:%M')
+                        t2 = datetime.strptime(cout, '%H:%M')
+                        total_day_sec = (t2 - t1).total_seconds()
+                        is_present = True
+                elif ent.get('type') == 'WFH':
+                    status = 'Present (WFH)'
+                    cin = ent.get('start', '')
+                    cout = ent.get('end', '')
+                    t1 = datetime.strptime(cin, '%H:%M')
+                    t2 = datetime.strptime(cout, '%H:%M')
+                    total_day_sec = (t2 - t1).total_seconds()
+                    is_present = True
+                elif ent.get('type') == 'Leave':
+                    status = f"Leave: {ent.get('reason', '')}"
+                    reason = ent.get('reason', '')
+
+                h, m = divmod(int(total_day_sec), 3600)
+                wh = f"{h:02d}:{m // 60:02d}"
+
+                daily_logs.append({
+                    'ID': uid,
+                    'Name': s['Name'],
+                    'Date': d_str,
+                    'Day': d_name,
+                    'In': cin,
+                    'Out': cout,
+                    'Hours': wh,
+                    'Status': status,
+                    'Reason': reason
+                })
+            else:
+                ts = sorted([t for t in k if t.strftime('%Y-%m-%d') == d_str])
+                if not ts:
+                    if d_str in holidays:
+                        status = 'Holiday'
+                    elif d_name == 'Sunday':
+                        status = 'Holiday'
+                    elif s['OffDay'] != 'None' and d_name == s['OffDay']:
+                        status = 'Weekly Off'
+                    else:
+                        status = 'Absent'
+
+                    daily_logs.append({
+                        'ID': uid,
+                        'Name': s['Name'],
+                        'Date': d_str,
+                        'Day': d_name,
+                        'In': '',
+                        'Out': '',
+                        'Hours': '00:00',
+                        'Status': status,
+                        'Reason': ''
+                    })
+                else:
+                    for i in range(0, len(ts), 2):
+                        cin = ts[i].strftime('%H:%M')
+                        if i + 1 < len(ts):
+                            cout = ts[i + 1].strftime('%H:%M')
+                            pair_sec = (ts[i + 1] - ts[i]).total_seconds()
+                            status = 'Present'
+                            is_present = True
+                        else:
+                            cout = ''
+                            pair_sec = 0
+                            status = 'Missing Checkout (Absent)'
+
+                        total_day_sec += pair_sec
+                        h, m = divmod(int(pair_sec), 3600)
+                        wh = f"{h:02d}:{m // 60:02d}"
+
+                        daily_logs.append({
+                            'ID': uid,
+                            'Name': s['Name'],
+                            'Date': d_str,
+                            'Day': d_name,
+                            'In': cin,
+                            'Out': cout,
+                            'Hours': wh,
+                            'Status': status,
+                            'Reason': ''
+                        })
+
+            if is_present:
+                present_working_days += 1
+                machine_hrs_sec += total_day_sec
+
+            h_tot, m_tot = divmod(int(total_day_sec), 3600)
+            wh_tot = f"{h_tot:02d}:{m_tot // 60:02d}"
+
+            for idx in range(day_logs_start, len(daily_logs)):
+                old_log = daily_logs[idx]
+                new_log = {}
+                for key, val in old_log.items():
+                    if key == 'Status':
+                        new_log['Daily Total'] = wh_tot
+                    new_log[key] = val
+                if 'Daily Total' not in new_log:
+                    new_log['Daily Total'] = wh_tot
+                daily_logs[idx] = new_log
+
+        working_day_holidays = sum(
+            1 for h in holidays
+            if h.startswith(f'{yr}-{mo:02d}')
+            and datetime.strptime(h, '%Y-%m-%d').strftime('%A') != 'Sunday'
+            and (s['OffDay'] == 'None' or datetime.strptime(h, '%Y-%m-%d').strftime('%A') != s['OffDay'])
+        )
+
+        absents = working_days_count - present_working_days - working_day_holidays
+        if absents < 0:
+            absents = 0
+
+        break_deduction = present_working_days * 3600
+        machine_hrs = machine_hrs_sec / 3600.0
+        gross_hrs = machine_hrs - (break_deduction / 3600.0)
+        if gross_hrs < 0:
+            gross_hrs = 0.0
+
+        final_work_hrs = gross_hrs
+
+        if assigned_hrs > 0:
+            pct = (final_work_hrs / assigned_hrs) * 100.0
+        else:
+            pct = 0.0
+
+        diff = final_work_hrs - assigned_hrs
+
+        return {
+            'assigned_hrs': assigned_hrs,
+            'final_work_hrs': final_work_hrs,
+            'absents': absents,
+            'pct': pct,
+            'diff': diff,
+            'monthly_off_count': monthly_off_count,
+            'shift_hrs': shift_hrs,
+            'logs': daily_logs,
+            'present_days': present_working_days
+        }
+
+    def generate_attendance_report(self):
+        res = self.fetch_attendance_data()
+        if not res:
+            return
+
+        sett_map, d_map, t_uid, name_slug, yr, mo, p = res
+
+        sort_id = lambda k: int(k) if str(k).isdigit() else str(k)
+        if t_uid != 'All_Employees':
+            uids = [t_uid]
+        else:
+            uids = sorted(sett_map.keys(), key=sort_id)
+
+        sum_rows = []
+        user_logs_map = {}
+
+        for uid in uids:
+            if uid not in sett_map:
+                continue
+
+            stats = self.calculate_stats(uid, sett_map, d_map, self.holidays, yr, mo, p)
+            s = sett_map[uid]
+
+            sum_rows.append({
+                'ID': uid,
+                'Name': s['Name'],
+                'Dept': s['Dept'],
+                'Desig': s['Designation'],
+                'Allow Hrs': round(stats['assigned_hrs'], 2),
+                'Work Hrs': round(stats['final_work_hrs'], 2),
+                '%': f"{round(stats['pct'], 2)}%",
+                'Diff': round(stats['diff'], 2),
+                'Pres': stats['present_days'],
+                'Abs': stats['absents']
+            })
+
+            user_logs_map[f"{uid} - {s['Name']}"] = stats['logs']
+
+        month_str = self.month_cb.get()
+        fname = os.path.join(self.base_dir, f'Attendance_{name_slug}_{month_str}_{yr}')
+
+        if self.format_cb.get() == 'PDF (.pdf)':
+            self.save_pdf_att(f'{fname}.pdf', sum_rows, user_logs_map)
+        else:
+            self.save_excel(f'{fname}.xlsx', sum_rows, user_logs_map, 'Attendance')
+
+    def generate_salary_report(self):
+        res = self.fetch_attendance_data()
+        if not res:
+            return
+
+        sett_map, d_map, t_uid, name_slug, yr, mo, p = res
+
+        sort_id = lambda k: int(k) if str(k).isdigit() else str(k)
+        if t_uid != 'All_Employees':
+            uids = [t_uid]
+        else:
+            uids = sorted(sett_map.keys(), key=sort_id)
+
+        excel_rows = []
+        pdf_rows = []
+
+        for uid in uids:
+            if uid not in sett_map:
+                continue
+
+            stats = self.calculate_stats(uid, sett_map, d_map, self.holidays, yr, mo, p)
+            s = sett_map[uid]
+
+            off_day = s.get('OffDay', 'None')
+            policy_offs = 0
+            if off_day != 'None':
+                policy_offs = 5 if off_day == 'Sunday' else 4
+
+            excel_rows.append({
+                'ID': uid,
+                'Name': s['Name'],
+                'Dept': s['Dept'],
+                'Desig': s['Designation'],
+                'Shift Hrs': s['ShiftHrs'],
+                'Weekly Offs': policy_offs,
+                'FIXED SALARY': int(s['Salary']),
+                'Allow Hrs': round(stats['assigned_hrs'], 2),
+                'Work Hrs': round(stats['final_work_hrs'], 2),
+                'Attendance %': f"{round(stats['pct'], 2)}%",
+                'Diff': round(stats['diff'], 2),
+                'Present Days': stats['present_days'],
+                'Absents': stats['absents']
+            })
+
+            pdf_rows.append({
+                'ID': uid,
+                'Name': s['Name'],
+                'Salary': int(s['Salary']),
+                'Work Hrs': round(stats['final_work_hrs'], 2),
+                'Absents': stats['absents']
+            })
+
+        month_str = self.month_cb.get()
+        fname = os.path.join(self.base_dir, f'Payroll_{name_slug}_{month_str}_{yr}')
+
+        if self.format_cb.get() == 'PDF (.pdf)':
+            self.save_pdf_pay(f'{fname}.pdf', pdf_rows)
+        else:
+            self.save_excel(f'{fname}.xlsx', excel_rows, [], 'Payroll')
+
+    def save_excel(self, fname, sum_data, day_data_or_map, sheet_name):
+        def clean_sheet_name(name):
+            for ch in ('[', ']', ':', '*', '?', '/', '\\'):
+                name = str(name).replace(ch, '_')
+            return name[:31]
+
+        try:
+            with pd.ExcelWriter(fname) as w:
+                pd.DataFrame(sum_data).to_excel(w, sheet_name=f'{sheet_name} Summary', index=False)
+                if isinstance(day_data_or_map, dict):
+                    for uname, logs in day_data_or_map.items():
+                        if logs:
+                            sname = clean_sheet_name(uname)
+                            pd.DataFrame(logs).to_excel(w, sheet_name=sname, index=False)
+                elif day_data_or_map:
+                    pd.DataFrame(day_data_or_map).to_excel(w, sheet_name='Daily Logs', index=False)
+
+            messagebox.showinfo('Success', f'Saved: {fname}')
+        except PermissionError:
+            if messagebox.askretrycancel('Error', f"File '{fname}' is open.\nPlease close it and click Retry."):
+                self.save_excel(fname, sum_data, day_data_or_map, sheet_name)
+        except Exception as e:
+            messagebox.showerror('Error', str(e))
+
+    def save_pdf_att(self, fname, sum_data, day_data_or_map):
+        try:
+            doc = SimpleDocTemplate(fname, pagesize=landscape(A4), rightMargin=10, leftMargin=10, topMargin=15, bottomMargin=15)
+            ele = []
+            styles = getSampleStyleSheet()
+
+            ele.append(Paragraph('<b>Attendance Report Summary</b>', styles['Heading1']))
+            ele.append(Spacer(1, 6))
+
+            if sum_data:
+                headers = list(sum_data[0].keys())
+                data = [headers] + [[str(v) for v in r.values()] for r in sum_data]
+                t = Table(data)
+                t.setStyle(TableStyle([
+                    ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                    ('FONTSIZE', (0, 0), (-1, -1), 8),
+                    ('TOPPADDING', (0, 0), (-1, -1), 2),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 2)
+                ]))
+                ele.append(t)
+                ele.append(Spacer(1, 10))
+
+            if isinstance(day_data_or_map, dict):
+                valid_items = [(k, v) for k, v in day_data_or_map.items() if v]
+                for idx, (uname, logs) in enumerate(valid_items):
+                    if idx > 0:
+                        ele.append(PageBreak())
+                    ele.append(Paragraph(f'<b>Daily Logs - {uname}</b>', styles['Heading2']))
+                    ele.append(Spacer(1, 4))
+                    headers = list(logs[0].keys())
+                    data = [headers] + [[str(v) for v in r.values()] for r in logs]
+                    t = Table(data, repeatRows=1)
+                    t.setStyle(TableStyle([
+                        ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                        ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
+                        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                        ('FONTSIZE', (0, 0), (-1, -1), 7.5),
+                        ('TOPPADDING', (0, 0), (-1, -1), 1.5),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 1.5),
+                        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                        ('RIGHTPADDING', (0, 0), (-1, -1), 3)
+                    ]))
+                    ele.append(t)
+            elif day_data_or_map:
+                ele.append(Paragraph('<b>Daily Logs</b>', styles['Heading2']))
+                ele.append(Spacer(1, 4))
+                headers = list(day_data_or_map[0].keys())
+                data = [headers] + [[str(v) for v in r.values()] for r in day_data_or_map]
+                t = Table(data, repeatRows=1)
+                t.setStyle(TableStyle([
+                    ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                    ('FONTSIZE', (0, 0), (-1, -1), 7.5),
+                    ('TOPPADDING', (0, 0), (-1, -1), 1.5),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 1.5),
+                    ('LEFTPADDING', (0, 0), (-1, -1), 3),
+                    ('RIGHTPADDING', (0, 0), (-1, -1), 3)
+                ]))
+                ele.append(t)
+
+            doc.build(ele)
+            messagebox.showinfo('Success', f'Saved PDF: {fname}')
+        except PermissionError:
+            if messagebox.askretrycancel('Error', f"File '{fname}' is open.\nPlease close it and click Retry."):
+                self.save_pdf_att(fname, sum_data, day_data_or_map)
+        except Exception as e:
+            messagebox.showerror('Error', str(e))
+
+    def save_pdf_pay(self, fname, sum_data):
+        try:
+            doc = SimpleDocTemplate(fname, pagesize=landscape(A4), rightMargin=10, leftMargin=10, topMargin=20, bottomMargin=20)
+            ele = []
+            styles = getSampleStyleSheet()
+
+            ele.append(Paragraph('<b>Payroll / Salary Sheet</b>', styles['Heading1']))
+            ele.append(Spacer(1, 10))
+
+            if sum_data:
+                headers = list(sum_data[0].keys())
+                data = [headers] + [[str(v) for v in r.values()] for r in sum_data]
+                t = Table(data)
+                t.setStyle(TableStyle([
+                    ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.white),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.darkblue),
+                    ('ALIGN', (0, 0), (-1, -1), 'CENTER')
+                ]))
+                ele.append(t)
+
+            doc.build(ele)
+            messagebox.showinfo('Success', f'Saved PDF: {fname}')
+        except PermissionError:
+            if messagebox.askretrycancel('Error', f"File '{fname}' is open.\nPlease close it and click Retry."):
+                self.save_pdf_pay(fname, sum_data)
+        except Exception as e:
+            messagebox.showerror('Error', str(e))
+
+
+if __name__ == '__main__':
+    root = tk.Tk()
+    app = ZKApp(root)
+    root.mainloop()
