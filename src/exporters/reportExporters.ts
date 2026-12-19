@@ -9,6 +9,16 @@ import type {
   PayrollPolicy,
   UserSettingsJsonExport,
 } from '../types';
+import {
+  saveExportedFile,
+  utf8ToBase64,
+  type SavedExportResult,
+} from '../native/fileExportBridge';
+
+const XLSX_MIME =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const PDF_MIME = 'application/pdf';
+const JSON_MIME = 'application/json';
 
 export function formatMoney(amount: number, currency: string): string {
   return `${currency} ${Math.round(amount).toLocaleString('en-US')}`;
@@ -21,15 +31,10 @@ export function formatMonthLabel(monthStr: string): string {
   return dt.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 }
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+function pdfToBase64(doc: jsPDF): string {
+  const dataUri = doc.output('datauristring');
+  const commaIdx = dataUri.indexOf(',');
+  return commaIdx >= 0 ? dataUri.slice(commaIdx + 1) : dataUri;
 }
 
 /**
@@ -38,11 +43,11 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
  *   - "Summary": Allowed Hrs, Work Hrs, %, Diff, Present, Missing Out, WFH/Leave, Absents
  *   - "Daily Logs": Date-by-date all punches from In 1 to Out 3
  */
-export function exportAttendanceExcel(
+export async function exportAttendanceExcel(
   reports: ComputedEmployeeReport[],
   policy: PayrollPolicy,
   month: string
-): string {
+): Promise<SavedExportResult> {
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: Summary
@@ -139,8 +144,8 @@ export function exportAttendanceExcel(
 
   const safeCompany = policy.companyName.replace(/[^a-z0-9]+/gi, '_').slice(0, 24);
   const filename = `${safeCompany}_Attendance_${month}.xlsx`;
-  XLSX.writeFile(wb, filename);
-  return filename;
+  const base64 = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' }) as string;
+  return saveExportedFile(filename, XLSX_MIME, base64);
 }
 
 /**
@@ -148,11 +153,11 @@ export function exportAttendanceExcel(
  * Single detailed summary sheet with Employee info, Shift Hrs, Weekly Offs, Fixed Salary,
  * Attendance metrics, 70/30 earnings, Bonus/Fine/Loan, and Net Salary.
  */
-export function exportPayrollExcel(
+export async function exportPayrollExcel(
   reports: ComputedEmployeeReport[],
   policy: PayrollPolicy,
   month: string
-): string {
+): Promise<SavedExportResult> {
   const wb = XLSX.utils.book_new();
 
   const rows: Array<Record<string, string | number>> = reports.map((r) => ({
@@ -240,8 +245,8 @@ export function exportPayrollExcel(
   XLSX.utils.book_append_sheet(wb, sheet, 'Payroll Sheet');
   const safeCompany = policy.companyName.replace(/[^a-z0-9]+/gi, '_').slice(0, 24);
   const filename = `${safeCompany}_Payroll_${month}.xlsx`;
-  XLSX.writeFile(wb, filename);
-  return filename;
+  const base64 = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' }) as string;
+  return saveExportedFile(filename, XLSX_MIME, base64);
 }
 
 /**
@@ -250,11 +255,11 @@ export function exportPayrollExcel(
  *   - Page 1: Summary Table
  *   - Subsequent pages: Complete Daily Logs (In 1 through Out 3)
  */
-export function exportAttendancePdf(
+export async function exportAttendancePdf(
   reports: ComputedEmployeeReport[],
   policy: PayrollPolicy,
   month: string
-): string {
+): Promise<SavedExportResult> {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const periodLabel = formatMonthLabel(month);
 
@@ -401,19 +406,18 @@ export function exportAttendancePdf(
 
   const safeCompany = policy.companyName.replace(/[^a-z0-9]+/gi, '_').slice(0, 24);
   const filename = `${safeCompany}_Attendance_${month}.pdf`;
-  doc.save(filename);
-  return filename;
+  return saveExportedFile(filename, PDF_MIME, pdfToBase64(doc));
 }
 
 /**
  * 4. Individual Salary Slips PDF (.pdf)
  * Multi-page A4 Portrait PDF: Each employee gets their own formatted Salary Slip on a separate page!
  */
-export function exportSalarySlipsPdf(
+export async function exportSalarySlipsPdf(
   reports: ComputedEmployeeReport[],
   policy: PayrollPolicy,
   month: string
-): string {
+): Promise<SavedExportResult> {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const periodLabel = formatMonthLabel(month);
   const cur = policy.currencySymbol;
@@ -582,30 +586,37 @@ export function exportSalarySlipsPdf(
 
   const safeCompany = policy.companyName.replace(/[^a-z0-9]+/gi, '_').slice(0, 24);
   const filename = `${safeCompany}_Salary_Slips_${month}.pdf`;
-  doc.save(filename);
-  return filename;
+  return saveExportedFile(filename, PDF_MIME, pdfToBase64(doc));
 }
 
 /**
  * Desktop-compatible JSON config backups: user_settings.json & holidays.json
  */
-export function exportUserSettingsJson(
+export async function exportUserSettingsJson(
   employees: EmployeeProfile[],
   adjustments: Record<string, ManualAdjustment>,
   policy: PayrollPolicy
-): void {
+): Promise<SavedExportResult> {
   const payload: UserSettingsJsonExport = {
     exportedAt: new Date().toISOString(),
     policy,
     employees: [...employees].sort((a, b) => a.userId - b.userId),
     adjustments,
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  triggerBlobDownload(blob, 'user_settings.json');
+  return saveExportedFile(
+    'user_settings.json',
+    JSON_MIME,
+    utf8ToBase64(JSON.stringify(payload, null, 2))
+  );
 }
 
-export function exportHolidaysJson(holidays: OfficialHoliday[]): void {
+export async function exportHolidaysJson(
+  holidays: OfficialHoliday[]
+): Promise<SavedExportResult> {
   const sorted = [...holidays].sort((a, b) => a.date.localeCompare(b.date));
-  const blob = new Blob([JSON.stringify(sorted, null, 2)], { type: 'application/json' });
-  triggerBlobDownload(blob, 'holidays.json');
+  return saveExportedFile(
+    'holidays.json',
+    JSON_MIME,
+    utf8ToBase64(JSON.stringify(sorted, null, 2))
+  );
 }

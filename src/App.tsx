@@ -42,6 +42,11 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdater } from './hooks/useAppUpdater';
 import type { ZkDevicePunch, ZkDeviceUser } from './native/zktecoBridge';
+import {
+  openSavedAndroidFile,
+  shareSavedAndroidFile,
+  type SavedExportResult,
+} from './native/fileExportBridge';
 import type { DayOfWeekName } from './types';
 
 type NavTab = 'overview' | 'attendance' | 'employees' | 'payroll' | 'sync';
@@ -73,9 +78,16 @@ export default function App() {
     open: boolean;
     employee: EmployeeProfile | null;
   }>({ open: false, employee: null });
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    savedFile?: SavedExportResult;
+  } | null>(null);
   const [exportRetry, setExportRetry] = useState<ExportRetryState | null>(null);
   const updater = useAppUpdater();
+
+  const showToast = (message: string, savedFile?: SavedExportResult) => {
+    setToast({ message, savedFile });
+  };
 
   useEffect(() => {
     saveStore(store);
@@ -83,7 +95,8 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3200);
+    const ms = toast.savedFile?.isNative ? 8000 : 3500;
+    const t = setTimeout(() => setToast(null), ms);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -112,12 +125,15 @@ export default function App() {
     [reports]
   );
 
-  // Guarded exporter with Retry/Cancel protection if browser blocks or file write fails
-  const runProtectedExport = (label: string, fn: () => string) => {
+  // Guarded exporter with Retry/Cancel protection if file save fails
+  const runProtectedExport = async (
+    label: string,
+    fn: () => Promise<SavedExportResult>
+  ) => {
     try {
-      const filename = fn();
+      const saved = await fn();
       setExportRetry(null);
-      setToast(`Exported ${filename}`);
+      showToast(`Saved to ${saved.savedPath}`, saved);
     } catch (err) {
       setExportRetry({
         label,
@@ -125,37 +141,39 @@ export default function App() {
           err instanceof Error
             ? err.message
             : 'Could not save the report file. Close any locked file or allow downloads and retry.',
-        retryFn: () => runProtectedExport(label, fn),
+        retryFn: () => {
+          void runProtectedExport(label, fn);
+        },
       });
     }
   };
 
   const handleExportAction = (kind: 'att_xlsx' | 'att_pdf' | 'pay_xlsx' | 'pay_pdf') => {
     if (reports.length === 0) {
-      setToast('Add at least one employee before exporting reports.');
+      showToast('Add at least one employee before exporting reports.');
       return;
     }
     if (kind === 'att_xlsx') {
-      runProtectedExport('Attendance Workbook (.xlsx)', () =>
+      void runProtectedExport('Attendance Workbook (.xlsx)', () =>
         exportAttendanceExcel(reports, store.policy, store.selectedMonth)
       );
     } else if (kind === 'att_pdf') {
-      runProtectedExport('Attendance Report (.pdf)', () =>
+      void runProtectedExport('Attendance Report (.pdf)', () =>
         exportAttendancePdf(reports, store.policy, store.selectedMonth)
       );
     } else if (kind === 'pay_xlsx') {
-      runProtectedExport('Payroll Sheet (.xlsx)', () =>
+      void runProtectedExport('Payroll Sheet (.xlsx)', () =>
         exportPayrollExcel(reports, store.policy, store.selectedMonth)
       );
     } else {
-      runProtectedExport('Individual Salary Slips (.pdf)', () =>
+      void runProtectedExport('Individual Salary Slips (.pdf)', () =>
         exportSalarySlipsPdf(reports, store.policy, store.selectedMonth)
       );
     }
   };
 
   const handleExportSingleSlip = (report: ComputedEmployeeReport) => {
-    runProtectedExport(`Salary Slip — ${report.employee.name}`, () =>
+    void runProtectedExport(`Salary Slip — ${report.employee.name}`, () =>
       exportSalarySlipsPdf([report], store.policy, store.selectedMonth)
     );
   };
@@ -172,7 +190,7 @@ export default function App() {
       }
       return { ...prev, adjustments: nextAdjustments };
     });
-    setToast(adj ? `Saved adjustment for ${selectedLog.date}` : `Reverted ${selectedLog.date} to device log`);
+    showToast(adj ? `Saved adjustment for ${selectedLog.date}` : `Reverted ${selectedLog.date} to device log`);
   };
 
   const handleSaveEmployee = (profile: EmployeeProfile, originalUserId?: number) => {
@@ -204,7 +222,7 @@ export default function App() {
         punches: nextPunches,
       };
     });
-    setToast(`Saved profile for #${profile.userId} ${profile.name}`);
+    showToast(`Saved profile for #${profile.userId} ${profile.name}`);
   };
 
   const handleDeleteEmployee = (userId: number) => {
@@ -213,7 +231,7 @@ export default function App() {
       employees: prev.employees.filter((e) => e.userId !== userId),
       punches: prev.punches.filter((p) => p.userId !== userId),
     }));
-    setToast(`Removed employee #${userId}`);
+    showToast(`Removed employee #${userId}`);
   };
 
   const handleUpdatePolicy = (patch: Partial<PayrollPolicy>) => {
@@ -272,7 +290,7 @@ export default function App() {
         lastSyncAt: new Date().toISOString(),
       };
     });
-    setToast(`Loaded ${incoming.length} punches from ${sourceLabel}`);
+    showToast(`Loaded ${incoming.length} punches from ${sourceLabel}`);
   };
 
   const handleAddManualPunch = (userId: number, date: string, time: string) => {
@@ -286,7 +304,7 @@ export default function App() {
       ...prev,
       punches: [...prev.punches, newPunch],
     }));
-    setToast(`Recorded punch #${userId} · ${date} ${time}`);
+    showToast(`Recorded punch #${userId} · ${date} ${time}`);
   };
 
   const handleAddHoliday = (date: string, name: string) => {
@@ -299,7 +317,7 @@ export default function App() {
       ...prev,
       holidays: [...prev.holidays, newHol],
     }));
-    setToast(`Added official holiday: ${name}`);
+    showToast(`Added official holiday: ${name}`);
   };
 
   const handleDeleteHoliday = (id: string) => {
@@ -307,7 +325,7 @@ export default function App() {
       ...prev,
       holidays: prev.holidays.filter((h) => h.id !== id),
     }));
-    setToast('Holiday removed');
+    showToast('Holiday removed');
   };
 
   const handleDeviceSyncSuccess = (users: ZkDeviceUser[], devicePunches: ZkDevicePunch[]) => {
@@ -393,7 +411,7 @@ export default function App() {
         lastSyncAt: new Date().toISOString(),
       };
     });
-    setToast(`Synced ${users.length} employees & ${devicePunches.length} punches from ZKTeco`);
+    showToast(`Synced ${users.length} employees & ${devicePunches.length} punches from ZKTeco`);
   };
 
   const handleImportSettingsJson = (jsonText: string) => {
@@ -411,7 +429,7 @@ export default function App() {
           adjustments: p.adjustments ?? prev.adjustments,
           policy: p.policy ? { ...prev.policy, ...p.policy } : prev.policy,
         }));
-        setToast(`Restored ${p.employees!.length} employee profiles from user_settings.json`);
+        showToast(`Restored ${p.employees!.length} employee profiles from user_settings.json`);
         return;
       }
 
@@ -487,9 +505,9 @@ export default function App() {
           adjustments: nextAdjustments,
         };
       });
-      setToast(`Imported ${entries.length} desktop profiles from user_settings.json`);
+      showToast(`Imported ${entries.length} desktop profiles from user_settings.json`);
     } catch {
-      setToast('Could not parse user_settings.json file.');
+      showToast('Could not parse user_settings.json file.');
     }
   };
 
@@ -518,9 +536,9 @@ export default function App() {
         })
         .filter((h): h is OfficialHoliday => h !== null);
       setStore((prev) => ({ ...prev, holidays: cleaned }));
-      setToast(`Imported ${cleaned.length} holidays from holidays.json`);
+      showToast(`Imported ${cleaned.length} holidays from holidays.json`);
     } catch {
-      setToast('Could not parse holidays.json file.');
+      showToast('Could not parse holidays.json file.');
     }
   };
 
@@ -534,7 +552,7 @@ export default function App() {
   const handleReloadSampleData = () => {
     const fresh = createSampleDataset(store.selectedMonth);
     setStore(fresh);
-    setToast(`Loaded sample ZKTeco attendance for ${formatMonthLabel(store.selectedMonth)}`);
+    showToast(`Loaded sample ZKTeco attendance for ${formatMonthLabel(store.selectedMonth)}`);
   };
 
   const activeNavMeta = NAV_ITEMS.find((i) => i.id === activeTab)!;
@@ -696,12 +714,14 @@ export default function App() {
                 onAddHoliday={handleAddHoliday}
                 onDeleteHoliday={handleDeleteHoliday}
                 onExportSettingsJson={() => {
-                  exportUserSettingsJson(store.employees, store.adjustments, store.policy);
-                  setToast('Downloaded user_settings.json');
+                  void runProtectedExport('user_settings.json', () =>
+                    exportUserSettingsJson(store.employees, store.adjustments, store.policy)
+                  );
                 }}
                 onExportHolidaysJson={() => {
-                  exportHolidaysJson(store.holidays);
-                  setToast('Downloaded holidays.json');
+                  void runProtectedExport('holidays.json', () =>
+                    exportHolidaysJson(store.holidays)
+                  );
                 }}
                 onImportSettingsJson={handleImportSettingsJson}
                 onImportHolidaysJson={handleImportHolidaysJson}
@@ -805,21 +825,53 @@ export default function App() {
         </div>
       )}
 
-      {/* Non-blocking Toast */}
+      {/* Non-blocking Toast with Android Open / Share buttons */}
       {toast && (
         <div
           role="status"
-          className="fixed right-4 bottom-20 z-50 flex max-w-sm items-center gap-3 rounded-xl bg-slate-900 px-4 py-3 text-xs font-medium text-white shadow-lg lg:bottom-6"
+          className="fixed right-4 bottom-20 left-4 z-50 flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-slate-900 px-4 py-3 text-xs font-medium text-white shadow-lg sm:left-auto sm:max-w-md lg:bottom-6"
         >
-          <span className="flex-1">{toast}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            aria-label="Dismiss notification"
-            className="text-slate-400 hover:text-white cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <span className="min-w-0 flex-1 break-all">{toast.message}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            {toast.savedFile?.isNative && toast.savedFile.uri && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (toast.savedFile?.uri) {
+                      void openSavedAndroidFile(toast.savedFile.uri, toast.savedFile.mimeType);
+                    }
+                  }}
+                  className="rounded-lg bg-teal-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-500 cursor-pointer"
+                >
+                  Open
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (toast.savedFile?.uri) {
+                      void shareSavedAndroidFile(
+                        toast.savedFile.uri,
+                        toast.savedFile.mimeType,
+                        toast.savedFile.filename
+                      );
+                    }
+                  }}
+                  className="rounded-lg bg-slate-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-600 cursor-pointer"
+                >
+                  Share
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
+              className="text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       )}
 
