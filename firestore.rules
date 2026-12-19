@@ -57,6 +57,9 @@ service cloud.firestore {
           'breakDeductionEnabled',
           'breakDeductionHours',
           'breakShiftThresholdHours',
+          'officeStartTime',
+          'officeEndTime',
+          'strictOfficeWindow',
           'deviceIp',
           'devicePort',
           'selectedMonth',
@@ -80,6 +83,9 @@ service cloud.firestore {
         && data.breakShiftThresholdHours is number
         && data.breakShiftThresholdHours >= 0
         && data.breakShiftThresholdHours <= 24
+        && (!('officeStartTime' in data) || (data.officeStartTime is string && data.officeStartTime.size() == 5 && data.officeStartTime.matches('^\\d{2}:\\d{2}$')))
+        && (!('officeEndTime' in data) || (data.officeEndTime is string && data.officeEndTime.size() == 5 && data.officeEndTime.matches('^\\d{2}:\\d{2}$')))
+        && (!('strictOfficeWindow' in data) || data.strictOfficeWindow is bool)
         && data.deviceIp is string
         && data.deviceIp.size() >= 1
         && data.deviceIp.size() <= 64
@@ -256,6 +262,9 @@ service cloud.firestore {
           'breakDeductionEnabled',
           'breakDeductionHours',
           'breakShiftThresholdHours',
+          'officeStartTime',
+          'officeEndTime',
+          'strictOfficeWindow',
           'deviceIp',
           'devicePort',
           'selectedMonth',

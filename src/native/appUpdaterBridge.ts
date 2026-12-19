@@ -14,7 +14,31 @@ export interface InAppUpdateResult {
   message: string;
 }
 
+export interface NativeUpdateCheckResponse {
+  source: 'api' | 'manifest';
+  release?: {
+    tag_name?: string;
+    html_url?: string;
+    published_at?: string;
+    body?: string;
+    assets?: Array<{ name?: string; browser_download_url?: string }>;
+  };
+  manifest?: {
+    version?: string;
+    build?: number;
+    tag?: string;
+    apkUrl?: string;
+    latestApkUrl?: string;
+    exeUrl?: string;
+    latestExeUrl?: string;
+    releaseUrl?: string;
+    notes?: string;
+    publishedAt?: string;
+  };
+}
+
 interface AppUpdaterNativePlugin {
+  checkUpdate(options: { repo: string }): Promise<NativeUpdateCheckResponse>;
   downloadAndInstall(options: { downloadUrl: string }): Promise<InAppUpdateResult>;
   addListener(
     eventName: 'updateProgress',
@@ -28,11 +52,21 @@ export function supportsInAppSelfUpdate(): boolean {
   return isRunningInsideWindowsExe() || Capacitor.isNativePlatform();
 }
 
+export async function checkUpdateNative(repo: string): Promise<NativeUpdateCheckResponse | null> {
+  if (isRunningInsideWindowsExe() && window.tmsDesktop?.checkUpdate) {
+    return window.tmsDesktop.checkUpdate(repo);
+  }
+  if (Capacitor.isNativePlatform()) {
+    return AppUpdaterNative.checkUpdate({ repo });
+  }
+  return null;
+}
+
 export async function runInAppSelfUpdate(
   downloadUrl: string,
   onProgress: (progress: InAppUpdateProgress) => void
 ): Promise<InAppUpdateResult> {
-  // 1. Windows Desktop EXE: downloads in-app, replaces portable EXE, and auto-restarts
+  // 1. Windows Desktop Setup: downloads in-app, runs silent NSIS upgrade, and auto-restarts
   if (isRunningInsideWindowsExe() && window.tmsDesktop) {
     const unsubscribe = window.tmsDesktop.onUpdateProgress(onProgress);
     try {

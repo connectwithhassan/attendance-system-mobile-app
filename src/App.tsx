@@ -739,6 +739,7 @@ export default function App() {
               installing={updater.installing}
               downloadPercent={updater.downloadPercent}
               installMessage={updater.installMessage}
+              error={updater.error}
               onInstallNow={() => void updater.installUpdateNow()}
               onDismiss={updater.dismissBanner}
             />

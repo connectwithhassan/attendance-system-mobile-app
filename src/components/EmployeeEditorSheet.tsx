@@ -214,6 +214,17 @@ export const EmployeeEditorSheet: React.FC<EmployeeEditorSheetProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setShiftHours('4')}
+                    className={`rounded-md px-2 py-0.5 font-mono cursor-pointer ${
+                      shiftHours === '4'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    4h
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setShiftHours('7.25')}
                     className={`rounded-md px-2 py-0.5 font-mono cursor-pointer ${
                       shiftHours === '7.25'

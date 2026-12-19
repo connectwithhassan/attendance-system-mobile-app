@@ -10,6 +10,7 @@ interface UpdateBannerProps {
   installing: boolean;
   downloadPercent: number;
   installMessage: string | null;
+  error?: string | null;
   onInstallNow: () => void;
   onDismiss: () => void;
 }
@@ -21,6 +22,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
   installing,
   downloadPercent,
   installMessage,
+  error,
   onInstallNow,
   onDismiss,
 }) => {
@@ -50,6 +52,10 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
                 style={{ width: `${Math.max(4, downloadPercent)}%` }}
               />
             </div>
+          )}
+
+          {error && !installing && (
+            <p className="mt-1 text-xs font-medium text-amber-900">{error}</p>
           )}
         </div>
 

@@ -484,7 +484,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
               Payroll Policy &amp; Local Database
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Offline JSON storage (user_settings.json) · Break deduction rule for 8-hour shifts
+              Flexible shift timings (e.g. 9:00–5:30 or 2:00–10:00) · Max 8 hrs/day allowed for 8h &amp; 4h staff · Break included on 8h shifts
             </p>
           </div>
           <PWAInstallButton />
@@ -519,7 +519,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
           </div>
           <div>
             <label htmlFor="pol-break" className="mb-1 block text-xs font-medium text-slate-600">
-              8h Shift Break Deduction (hrs)
+              8h Shift Break Time (hrs)
             </label>
             <input
               id="pol-break"
@@ -536,11 +536,22 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
           </div>
           <div className="flex items-end">
             <label className="flex h-11 w-full items-center justify-between rounded-xl border border-slate-200 px-3.5 text-sm text-slate-800 cursor-pointer">
-              <span>Apply Break Deduction</span>
+              <span>Include Break (8h)</span>
               <input
                 type="checkbox"
                 checked={policy.breakDeductionEnabled}
                 onChange={(e) => onUpdatePolicy({ breakDeductionEnabled: e.target.checked })}
+                className="h-4 w-4 accent-teal-700"
+              />
+            </label>
+          </div>
+          <div className="flex items-end sm:col-span-2 lg:col-span-4">
+            <label className="flex h-11 w-full items-center justify-between rounded-xl border border-slate-200 px-3.5 text-sm text-slate-800 cursor-pointer">
+              <span>Max 8 Hours/Day Cap (8h staff max 8h/day · 4h staff can work up to 8h/day max)</span>
+              <input
+                type="checkbox"
+                checked={policy.strictOfficeWindow}
+                onChange={(e) => onUpdatePolicy({ strictOfficeWindow: e.target.checked })}
                 className="h-4 w-4 accent-teal-700"
               />
             </label>
@@ -730,7 +741,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
           </div>
         )}
 
-        {updater.status === 'error' && updater.error && (
+        {updater.error && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
             {updater.error}
           </div>

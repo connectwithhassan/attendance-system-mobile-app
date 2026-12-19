@@ -15,19 +15,23 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * Native Android in-app self-updater plugin.
- * Downloads the latest APK directly inside the app with live progress events
- * and launches Android's native Package Installer via FileProvider (no browser needed).
+ * Checks GitHub Releases natively (bypassing CORS & API rate limits via latest.json fallback),
+ * downloads the latest APK directly inside the app with live progress events, verifies APK ZIP
+ * integrity, and launches Android's native Package Installer via FileProvider.
  */
 @CapacitorPlugin(name = "AppUpdater")
 public class AppUpdaterPlugin extends Plugin {
@@ -41,11 +45,116 @@ public class AppUpdaterPlugin extends Plugin {
             String host = u.getHost().toLowerCase();
             return host.equals("github.com")
                 || host.endsWith(".github.com")
+                || host.equals("api.github.com")
                 || host.equals("githubusercontent.com")
-                || host.endsWith(".githubusercontent.com");
+                || host.endsWith(".githubusercontent.com")
+                || host.endsWith(".blob.core.windows.net")
+                || host.endsWith(".amazonaws.com");
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static HttpURLConnection openWithRedirects(String initialUrl, String acceptHeader, int readTimeoutMs)
+        throws IOException {
+        String currentUrl = initialUrl;
+        int redirects = 0;
+
+        while (redirects < 8) {
+            if (!isAllowedDownloadUrl(currentUrl)) {
+                throw new IOException("Blocked redirect to untrusted host.");
+            }
+            HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "TMS-Ultimate-Android-Updater");
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            if (acceptHeader != null && !acceptHeader.isEmpty()) {
+                conn.setRequestProperty("Accept", acceptHeader);
+            }
+
+            int status = conn.getResponseCode();
+            if (status == HttpURLConnection.HTTP_MOVED_TEMP
+                || status == HttpURLConnection.HTTP_MOVED_PERM
+                || status == HttpURLConnection.HTTP_SEE_OTHER
+                || status == 307
+                || status == 308) {
+                String nextLoc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (nextLoc == null || nextLoc.isEmpty()) {
+                    throw new IOException("Redirect missing Location header.");
+                }
+                currentUrl = new URL(new URL(currentUrl), nextLoc).toString();
+                redirects++;
+                continue;
+            }
+            if (status != HttpURLConnection.HTTP_OK) {
+                conn.disconnect();
+                throw new IOException("HTTP " + status);
+            }
+            return conn;
+        }
+        throw new IOException("Too many redirects while contacting GitHub.");
+    }
+
+    private static String fetchJsonString(String url) throws IOException {
+        HttpURLConnection conn = openWithRedirects(url, "application/vnd.github+json", 15000);
+        try (InputStream in = conn.getInputStream();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            return out.toString(StandardCharsets.UTF_8.name());
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    @PluginMethod
+    public void checkUpdate(PluginCall call) {
+        final String rawRepo = call.getString("repo", "").trim();
+        final String cleanRepo = rawRepo
+            .replaceFirst("(?i)^https?://github\\.com/", "")
+            .replaceFirst("(?i)\\.git$", "")
+            .replaceAll("^/+|/+$", "");
+        if (cleanRepo.isEmpty() || !cleanRepo.contains("/")) {
+            call.reject("Invalid GitHub repository slug.");
+            return;
+        }
+
+        executor.execute(() -> {
+            try {
+                try {
+                    String apiJson = fetchJsonString(
+                        "https://api.github.com/repos/" + cleanRepo + "/releases/latest"
+                    );
+                    JSObject res = new JSObject();
+                    res.put("source", "api");
+                    res.put("release", new JSObject(apiJson));
+                    call.resolve(res);
+                    return;
+                } catch (Exception apiErr) {
+                    try {
+                        String manifestJson = fetchJsonString(
+                            "https://github.com/" + cleanRepo + "/releases/latest/download/latest.json"
+                        );
+                        JSObject res = new JSObject();
+                        res.put("source", "manifest");
+                        res.put("manifest", new JSObject(manifestJson));
+                        call.resolve(res);
+                        return;
+                    } catch (Exception manifestErr) {
+                        String msg = apiErr.getMessage() != null ? apiErr.getMessage() : "GitHub check failed.";
+                        call.reject(msg);
+                    }
+                }
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "Failed to check GitHub Releases.");
+            }
+        });
     }
 
     @PluginMethod
@@ -84,42 +193,7 @@ public class AppUpdaterPlugin extends Plugin {
         executor.execute(() -> {
             HttpURLConnection conn = null;
             try {
-                String currentUrl = downloadUrl;
-                int redirects = 0;
-
-                while (redirects < 6) {
-                    if (!isAllowedDownloadUrl(currentUrl)) {
-                        throw new IOException("Blocked redirect to untrusted host.");
-                    }
-                    conn = (HttpURLConnection) new URL(currentUrl).openConnection();
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(30000);
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setRequestProperty("User-Agent", "TMS-Ultimate-Android-Updater");
-                    int status = conn.getResponseCode();
-                    if (status == HttpURLConnection.HTTP_MOVED_TEMP
-                        || status == HttpURLConnection.HTTP_MOVED_PERM
-                        || status == HttpURLConnection.HTTP_SEE_OTHER
-                        || status == 307
-                        || status == 308) {
-                        String nextLoc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (nextLoc == null || nextLoc.isEmpty()) {
-                            throw new IOException("Redirect missing Location header.");
-                        }
-                        currentUrl = nextLoc;
-                        redirects++;
-                        continue;
-                    }
-                    if (status != HttpURLConnection.HTTP_OK) {
-                        throw new IOException("GitHub download failed with HTTP " + status);
-                    }
-                    break;
-                }
-
-                if (conn == null) {
-                    throw new IOException("Could not open download connection.");
-                }
+                conn = openWithRedirects(downloadUrl, null, 60000);
 
                 long totalBytes = conn.getContentLengthLong();
                 File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
@@ -144,23 +218,36 @@ public class AppUpdaterPlugin extends Plugin {
                     while ((read = in.read(buf)) != -1) {
                         out.write(buf, 0, read);
                         downloaded += read;
+                        int pct;
                         if (totalBytes > 0) {
-                            int pct = (int) Math.min(100, (downloaded * 100L) / totalBytes);
-                            if (pct != lastPercent) {
-                                lastPercent = pct;
-                                JSObject prog = new JSObject();
-                                prog.put("percent", pct);
-                                prog.put("downloadedBytes", downloaded);
-                                prog.put("totalBytes", totalBytes);
-                                notifyListeners("updateProgress", prog);
-                            }
+                            pct = (int) Math.min(100, (downloaded * 100L) / totalBytes);
+                        } else {
+                            pct = (int) Math.min(95, downloaded / (256 * 1024));
+                        }
+                        if (pct != lastPercent) {
+                            lastPercent = pct;
+                            JSObject prog = new JSObject();
+                            prog.put("percent", pct);
+                            prog.put("downloadedBytes", downloaded);
+                            prog.put("totalBytes", Math.max(totalBytes, 0L));
+                            notifyListeners("updateProgress", prog);
                         }
                     }
                     out.flush();
                 }
 
-                if (apkFile.length() < 500_000) {
-                    throw new IOException("Downloaded APK file is incomplete. Please retry.");
+                // Verify APK integrity (size >= 500 KB and valid ZIP/APK magic bytes 'PK')
+                boolean validApk = apkFile.length() >= 500_000;
+                if (validApk) {
+                    byte[] magic = new byte[2];
+                    try (FileInputStream fis = new FileInputStream(apkFile)) {
+                        int readMagic = fis.read(magic);
+                        validApk = (readMagic == 2 && magic[0] == 0x50 && magic[1] == 0x4B);
+                    }
+                }
+                if (!validApk) {
+                    apkFile.delete();
+                    throw new IOException("Downloaded APK file is incomplete or invalid. Verify the GitHub repo is Public and retry.");
                 }
 
                 Uri apkUri = FileProvider.getUriForFile(

@@ -54,8 +54,11 @@ export interface PayrollPolicy {
   companyName: string;
   currencySymbol: string;
   breakDeductionEnabled: boolean;
-  breakDeductionHours: number; // Default 0.75 (45 min) for 8-hour shift
+  breakDeductionHours: number; // Default 0.5 (30 min) included inside 09:00–17:30 for 8-hour shift
   breakShiftThresholdHours: number; // Applies when employee shiftHours >= 8
+  officeStartTime: string; // Fixed arrival HH:mm (default "09:00")
+  officeEndTime: string; // Fixed departure HH:mm (default "17:30")
+  strictOfficeWindow: boolean; // Clamp punches to office window, deduct late/early, cap daily hours at shiftHours
   deviceIp: string;
   devicePort: number;
 }

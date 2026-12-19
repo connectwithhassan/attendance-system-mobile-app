@@ -40,7 +40,9 @@ function isAllowedUpdateUrl(rawUrl) {
       host.endsWith('.github.com') ||
       host === 'api.github.com' ||
       host === 'githubusercontent.com' ||
-      host.endsWith('.githubusercontent.com')
+      host.endsWith('.githubusercontent.com') ||
+      host.endsWith('.blob.core.windows.net') ||
+      host.endsWith('.amazonaws.com')
     );
   } catch {
     return false;
@@ -75,12 +77,13 @@ function fetchJsonNode(url, redirectCount = 0) {
           status === 307 ||
           status === 308
         ) {
-          const nextUrl = res.headers.location;
+          const nextLoc = res.headers.location;
           res.resume();
-          if (!nextUrl) {
+          if (!nextLoc) {
             reject(new Error('Redirect missing Location header.'));
             return;
           }
+          const nextUrl = new URL(nextLoc, url).toString();
           fetchJsonNode(nextUrl, redirectCount + 1).then(resolve).catch(reject);
           return;
         }
@@ -130,12 +133,13 @@ function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) 
           status === 307 ||
           status === 308
         ) {
-          const nextUrl = res.headers.location;
+          const nextLoc = res.headers.location;
           res.resume();
-          if (!nextUrl) {
+          if (!nextLoc) {
             reject(new Error('Redirect missing Location header.'));
             return;
           }
+          const nextUrl = new URL(nextLoc, url).toString();
           downloadFileWithProgress(nextUrl, destPath, onProgress, redirectCount + 1)
             .then(resolve)
             .catch(reject);
@@ -161,11 +165,18 @@ function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) 
               lastPct = percent;
               onProgress({ percent, downloadedBytes, totalBytes });
             }
+          } else {
+            const pseudoPct = Math.min(95, Math.floor(downloadedBytes / (1024 * 1024)));
+            if (pseudoPct !== lastPct) {
+              lastPct = pseudoPct;
+              onProgress({ percent: pseudoPct, downloadedBytes, totalBytes: 0 });
+            }
           }
         });
 
         res.pipe(out);
         out.on('finish', () => {
+          onProgress({ percent: 100, downloadedBytes, totalBytes: totalBytes || downloadedBytes });
           out.close(() => resolve(destPath));
         });
         out.on('error', (err) => {
@@ -175,7 +186,7 @@ function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) 
     );
 
     req.on('error', (err) => reject(err));
-    req.setTimeout(60000, () => {
+    req.setTimeout(120000, () => {
       req.destroy(new Error('Download timed out. Check your internet connection and retry.'));
     });
   });
@@ -417,36 +428,43 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   if (process.platform === 'win32') {
     const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
     const installedExe = process.execPath;
+    const exeBaseName = path.basename(installedExe, '.exe');
     const ps1Path = path.join(tempDir, `tms-nsis-update-${Date.now()}.ps1`);
 
     const ps1Lines = [
       '$ErrorActionPreference = "SilentlyContinue"',
       `$installer = ${psSingleQuote(downloadedExe)}`,
       `$installedExe = ${psSingleQuote(installedExe)}`,
+      `$exeName = ${psSingleQuote(exeBaseName)}`,
       `$appPid = ${Number(process.pid) || 0}`,
-      'if ($appPid -gt 0) {',
-      '  for ($i = 0; $i -lt 30; $i++) {',
-      '    if (-not (Get-Process -Id $appPid -ErrorAction SilentlyContinue)) { break }',
-      '    Start-Sleep -Milliseconds 500',
-      '  }',
+      'for ($i = 0; $i -lt 30; $i++) {',
+      '  $stillRunning = $false',
+      '  if ($appPid -gt 0 -and (Get-Process -Id $appPid -ErrorAction SilentlyContinue)) { $stillRunning = $true }',
+      '  if (-not $stillRunning -and $exeName -and (Get-Process -Name $exeName -ErrorAction SilentlyContinue)) { $stillRunning = $true }',
+      '  if (-not $stillRunning) { break }',
+      '  Start-Sleep -Milliseconds 500',
       '}',
-      'Start-Sleep -Milliseconds 600',
+      'Start-Sleep -Milliseconds 800',
     ];
 
     if (isPortable) {
       // Upgrading from legacy portable EXE -> launch interactive Setup Wizard so user installs cleanly
       ps1Lines.push('Start-Process -FilePath $installer');
     } else {
-      // Already installed via NSIS Setup -> silent in-place upgrade into existing folder, then relaunch
+      // Already installed via NSIS Setup -> silent in-place upgrade into existing folder, with visible wizard fallback
       ps1Lines.push(
-        'Start-Process -FilePath $installer -ArgumentList "/S" -Wait',
-        'Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
-        'Start-Sleep -Milliseconds 600',
-        '$fallbackExe = Join-Path $env:LOCALAPPDATA "Programs\\TMS Ultimate\\TMS Ultimate.exe"',
-        'if (Test-Path -LiteralPath $installedExe) {',
-        '  Start-Process -FilePath $installedExe',
-        '} elseif (Test-Path -LiteralPath $fallbackExe) {',
-        '  Start-Process -FilePath $fallbackExe',
+        '$proc = Start-Process -FilePath $installer -ArgumentList "/S" -Wait -PassThru',
+        'if ($proc -and $proc.ExitCode -eq 0) {',
+        '  Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
+        '  Start-Sleep -Milliseconds 700',
+        '  $fallbackExe = Join-Path $env:LOCALAPPDATA "Programs\\TMS Ultimate\\TMS Ultimate.exe"',
+        '  if (Test-Path -LiteralPath $installedExe) {',
+        '    Start-Process -FilePath $installedExe',
+        '  } elseif (Test-Path -LiteralPath $fallbackExe) {',
+        '    Start-Process -FilePath $fallbackExe',
+        '  }',
+        '} else {',
+        '  Start-Process -FilePath $installer',
         '}'
       );
     }

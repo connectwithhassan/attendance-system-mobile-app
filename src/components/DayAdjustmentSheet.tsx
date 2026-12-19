@@ -56,13 +56,15 @@ export const DayAdjustmentSheet: React.FC<DayAdjustmentSheetProps> = ({
   };
 
   const handleAutoFillCheckout = () => {
-    // Find the last unpaired In punch and auto-fill its matching Out using employee shiftHours
+    // Auto-fill checkout relative to actual In punch (supports flexible shifts like 09:00–17:30 or 14:00–22:30)
     const filled = slots.filter(Boolean);
+    const totalShiftMins =
+      shiftHours >= 8 ? Math.round((shiftHours + 0.5) * 60) : Math.round(shiftHours * 60);
     if (filled.length % 2 === 1 && filled.length < 6) {
       const lastIn = filled[filled.length - 1];
       const mins = parseTimeToMinutes(lastIn);
       if (mins !== null) {
-        const outTime = formatMinutesToHHMM(mins + Math.round(shiftHours * 60));
+        const outTime = formatMinutesToHHMM(mins + totalShiftMins);
         const next = [...slots];
         next[filled.length] = outTime;
         setSlots(next);
@@ -72,7 +74,7 @@ export const DayAdjustmentSheet: React.FC<DayAdjustmentSheetProps> = ({
         }
       }
     } else if (filled.length === 0) {
-      const outTime = formatMinutesToHHMM(9 * 60 + Math.round(shiftHours * 60));
+      const outTime = formatMinutesToHHMM(9 * 60 + totalShiftMins);
       setSlots(['09:00', outTime, '', '', '', '']);
       setMode('MANUAL_PUNCHES');
       if (!reason.trim()) {

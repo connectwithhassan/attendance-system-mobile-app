@@ -19,8 +19,11 @@ export const DEFAULT_POLICY: PayrollPolicy = {
   companyName: 'TMS Ultimate Operations',
   currencySymbol: 'PKR',
   breakDeductionEnabled: true,
-  breakDeductionHours: 0.75,
+  breakDeductionHours: 0.5, // 30-min break included inside 09:00–17:30 (8.5h window => 8.0h net)
   breakShiftThresholdHours: 8,
+  officeStartTime: '09:00',
+  officeEndTime: '17:30',
+  strictOfficeWindow: true,
   deviceIp: '192.168.0.194',
   devicePort: 4370,
 };
@@ -93,9 +96,9 @@ export function createSampleDataset(month: string): TMSStoreState {
       userId: 6,
       name: 'Sanaullah Khan',
       department: 'Logistics',
-      designation: 'Warehouse Coordinator',
-      shiftHours: 7.25,
-      fixedSalaryCap: 65000,
+      designation: 'Part-Time Coordinator',
+      shiftHours: 4,
+      fixedSalaryCap: 45000,
       weeklyOffDay: 'None', // 1 Weekly Off (Sun only)
       bonus: 2000,
       fine: 0,
@@ -227,10 +230,13 @@ export function createSampleDataset(month: string): TMSStoreState {
         continue;
       }
 
-      // 5) Standard 2-punch day with slight natural minute variance
+      // 5) Standard 2-punch day aligned with 09:00–17:30 (8h + 30m break) or 4h shift
       const jitterIn = (emp.userId * 3 + workingDayIdx * 7) % 14;
       const inMins = 9 * 60 + jitterIn - 4;
-      const shiftTargetMins = Math.round(emp.shiftHours * 60);
+      const shiftTargetMins =
+        emp.shiftHours >= 8
+          ? Math.round((emp.shiftHours + DEFAULT_POLICY.breakDeductionHours) * 60)
+          : Math.round(emp.shiftHours * 60);
       const outJitter = ((emp.userId * 5 + workingDayIdx * 3) % 18) - 4;
       const outMins = inMins + shiftTargetMins + outJitter;
 
@@ -258,12 +264,28 @@ export function loadStore(): TMSStoreState {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<TMSStoreState>;
       if (Array.isArray(parsed.employees) && parsed.policy) {
+        const isLegacyPolicy = !parsed.policy.officeStartTime;
+        const mergedPolicy: PayrollPolicy = {
+          ...DEFAULT_POLICY,
+          ...parsed.policy,
+          officeStartTime: parsed.policy.officeStartTime || DEFAULT_POLICY.officeStartTime,
+          officeEndTime: parsed.policy.officeEndTime || DEFAULT_POLICY.officeEndTime,
+          strictOfficeWindow:
+            typeof parsed.policy.strictOfficeWindow === 'boolean'
+              ? parsed.policy.strictOfficeWindow
+              : DEFAULT_POLICY.strictOfficeWindow,
+          // Upgrade legacy 0.75h default once when migrating to 09:00–17:30 (8h + 0.5h break)
+          breakDeductionHours:
+            isLegacyPolicy && parsed.policy.breakDeductionHours === 0.75
+              ? DEFAULT_POLICY.breakDeductionHours
+              : parsed.policy.breakDeductionHours ?? DEFAULT_POLICY.breakDeductionHours,
+        };
         return {
           employees: parsed.employees,
           punches: Array.isArray(parsed.punches) ? parsed.punches : [],
           adjustments: parsed.adjustments ?? {},
           holidays: Array.isArray(parsed.holidays) ? parsed.holidays : [],
-          policy: { ...DEFAULT_POLICY, ...parsed.policy },
+          policy: mergedPolicy,
           selectedMonth: parsed.selectedMonth || getCurrentMonthYYYYMM(),
           lastSyncAt: parsed.lastSyncAt ?? null,
         };

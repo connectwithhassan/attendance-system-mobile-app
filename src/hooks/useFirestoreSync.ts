@@ -120,6 +120,12 @@ function sanitizeWorkspacePayload(
   includeCreatedAt: boolean
 ): Record<string, unknown> {
   const safeMonth = /^\d{4}-\d{2}$/.test(selectedMonth) ? selectedMonth : '2026-12';
+  const safeStart = /^\d{2}:\d{2}$/.test((policy.officeStartTime || '').trim())
+    ? policy.officeStartTime.trim()
+    : '09:00';
+  const safeEnd = /^\d{2}:\d{2}$/.test((policy.officeEndTime || '').trim())
+    ? policy.officeEndTime.trim()
+    : '17:30';
   const payload: Record<string, unknown> = {
     ownerId,
     companyName: (policy.companyName || 'TMS Ultimate Enterprise').trim().slice(0, 120) || 'TMS Ultimate',
@@ -127,6 +133,9 @@ function sanitizeWorkspacePayload(
     breakDeductionEnabled: Boolean(policy.breakDeductionEnabled),
     breakDeductionHours: clampNum(Number(policy.breakDeductionHours), 0, 4),
     breakShiftThresholdHours: clampNum(Number(policy.breakShiftThresholdHours), 0, 24),
+    officeStartTime: safeStart,
+    officeEndTime: safeEnd,
+    strictOfficeWindow: policy.strictOfficeWindow !== false,
     deviceIp: (policy.deviceIp || '192.168.0.194').trim().slice(0, 64) || '192.168.0.194',
     devicePort: Math.round(clampNum(Number(policy.devicePort) || 4370, 1, 65535)),
     selectedMonth: safeMonth,
@@ -453,6 +462,18 @@ export function useFirestoreSync({
               typeof d.breakShiftThresholdHours === 'number'
                 ? d.breakShiftThresholdHours
                 : prev.policy.breakShiftThresholdHours,
+            officeStartTime:
+              typeof d.officeStartTime === 'string' && /^\d{2}:\d{2}$/.test(d.officeStartTime)
+                ? d.officeStartTime
+                : prev.policy.officeStartTime,
+            officeEndTime:
+              typeof d.officeEndTime === 'string' && /^\d{2}:\d{2}$/.test(d.officeEndTime)
+                ? d.officeEndTime
+                : prev.policy.officeEndTime,
+            strictOfficeWindow:
+              typeof d.strictOfficeWindow === 'boolean'
+                ? d.strictOfficeWindow
+                : prev.policy.strictOfficeWindow,
             deviceIp: typeof d.deviceIp === 'string' ? d.deviceIp : prev.policy.deviceIp,
             devicePort: typeof d.devicePort === 'number' ? d.devicePort : prev.policy.devicePort,
           },

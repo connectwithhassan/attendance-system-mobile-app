@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isRunningInsideWindowsExe } from '../native/zktecoBridge';
 import {
+  checkUpdateNative,
   runInAppSelfUpdate,
   supportsInAppSelfUpdate,
 } from '../native/appUpdaterBridge';
@@ -128,9 +129,9 @@ export function useAppUpdater() {
           publishedAt?: string;
         } | null = null;
 
-        // Inside Windows Electron EXE, check via native Node HTTPS (no CORS / cache issues, with latest.json fallback)
-        if (isWindows && window.tmsDesktop?.checkUpdate) {
-          const nativeRes = await window.tmsDesktop.checkUpdate(targetRepo);
+        // Inside Windows Desktop & Android APK, check via native HTTP (no CORS, automatic latest.json fallback on API rate-limit)
+        const nativeRes = await checkUpdateNative(targetRepo);
+        if (nativeRes) {
           if (nativeRes.source === 'api' && nativeRes.release) {
             release = nativeRes.release;
           } else if (nativeRes.source === 'manifest' && nativeRes.manifest) {
@@ -144,7 +145,7 @@ export function useAppUpdater() {
           if (res.status === 404) {
             setStatus('error');
             setError(
-              'No public GitHub Release found yet. Ensure the repository is Public and push to main to build the APK & EXE release.'
+              `GitHub returned 404 for "${targetRepo}". Make sure this GitHub repository is set to Public (GitHub Settings -> Danger Zone -> Change visibility -> Make public) and has a published Release.`
             );
             return;
           }
@@ -254,12 +255,12 @@ export function useAppUpdater() {
         const msg = err instanceof Error ? err.message : '';
         if (msg.includes('404')) {
           setError(
-            'No public GitHub Release found. Make sure your GitHub repo is set to Public so the app can check updates.'
+            `GitHub returned 404 for "${targetRepo}". Your GitHub repository is likely Private — open GitHub Settings -> Danger Zone -> Change visibility -> Make public so Windows & Android apps can auto-update.`
           );
         } else {
           setError(
             msg
-              ? `Could not check GitHub Releases (${msg}).`
+              ? `Could not check GitHub Releases (${msg.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')}).`
               : 'Could not reach GitHub Releases. Verify internet connection and public repository access.'
           );
         }
@@ -289,9 +290,13 @@ export function useAppUpdater() {
       }
     } catch (err) {
       setInstallMessage(null);
-      setError(
+      const cleanMsg =
         err instanceof Error
-          ? `In-app update failed: ${err.message}`
+          ? err.message.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
+          : '';
+      setError(
+        cleanMsg
+          ? `In-app update failed: ${cleanMsg}`
           : 'In-app update failed. Try again or download manually from GitHub Releases.'
       );
     } finally {

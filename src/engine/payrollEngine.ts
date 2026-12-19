@@ -113,23 +113,41 @@ function deduplicateSortedTimes(times: string[]): string[] {
   return unique;
 }
 
+interface PairedPunchMetrics {
+  workedHours: number;
+  recordedBreakGapHours: number;
+}
+
 /**
- * Computes machine hours from paired punches (In1->Out1, In2->Out2, In3->Out3).
- * Supports overnight shifts gracefully if Out < In within a pair.
+ * Computes actual worked hours and recorded break gaps from paired punches (In1->Out1, In2->Out2, In3->Out3).
+ * Supports flexible shift timings (e.g., 09:00–17:30, 14:00–22:00, or overnight shifts).
  */
-function calculatePairedHours(punches: string[]): number {
+function calculatePairedMetrics(punches: string[]): PairedPunchMetrics {
   let totalMinutes = 0;
+  let breakGapMinutes = 0;
+  let prevOutMins: number | null = null;
+
   for (let i = 0; i + 1 < punches.length && i < 6; i += 2) {
     const inM = parseTimeToMinutes(punches[i]);
     const outM = parseTimeToMinutes(punches[i + 1]);
     if (inM === null || outM === null) continue;
+
+    if (prevOutMins !== null && inM > prevOutMins) {
+      breakGapMinutes += inM - prevOutMins;
+    }
+
     let diff = outM - inM;
     if (diff < 0) {
       diff += 24 * 60;
     }
     totalMinutes += diff;
+    prevOutMins = outM;
   }
-  return totalMinutes / 60;
+
+  return {
+    workedHours: totalMinutes / 60,
+    recordedBreakGapHours: breakGapMinutes / 60,
+  };
 }
 
 export function computeMonthlyReports(
@@ -159,13 +177,19 @@ export function computeMonthlyReports(
     punchIndex.set(key, list);
   }
 
+  const enforceDailyCap = policy.strictOfficeWindow !== false;
+
   return sortedEmployees.map((employee) => {
     const policyWeeklyOffs = getPolicyWeeklyOffCount(employee.weeklyOffDay);
     const breakAppliesToShift =
       policy.breakDeductionEnabled && employee.shiftHours >= policy.breakShiftThresholdHours;
-    const effectiveShiftHours = breakAppliesToShift
-      ? Math.max(1, round2(employee.shiftHours - policy.breakDeductionHours))
-      : round2(employee.shiftHours);
+
+    // Daily shift target:
+    //  - 8h staff => 8.00h/day target (0.5h break is deducted from raw punch duration, e.g. 8.5h raw => 8.0h net)
+    //  - 4h staff => 4.00h/day target (allowed to work up to 8.00h max/day)
+    const effectiveShiftHours = Math.max(1, round2(employee.shiftHours));
+    // Daily max cap: 8 hours/day maximum for both 8h staff and 4h staff (or custom shiftHours if > 8)
+    const dailyMaxHours = Math.max(8, effectiveShiftHours);
 
     let actualWeeklyOffDays = 0;
     let officialHolidayDays = 0;
@@ -226,14 +250,17 @@ export function computeMonthlyReports(
         if (!isWeeklyOff) absentDays += 1;
         if (!remarks) remarks = 'Unpaid Leave';
       } else if (activePunches.length > 0) {
-        machineHours = calculatePairedHours(activePunches);
+        const metrics = calculatePairedMetrics(activePunches);
+        machineHours = metrics.workedHours;
         const isOddPunchCount = activePunches.length % 2 === 1;
 
         if (isOddPunchCount) {
           status = 'Missing Out';
           missingOutDays += 1;
-          // Do not block report; keep completed pairs if >= 3 punches, apply no break deduction on incomplete shift
-          dayFinalHours = machineHours;
+          // Do not block report; keep completed pairs capped at dailyMaxHours
+          dayFinalHours = enforceDailyCap
+            ? Math.min(machineHours, dailyMaxHours)
+            : machineHours;
           if (!remarks) remarks = 'Missing check-out punch';
         } else {
           const isMultiple = activePunches.length > 2;
@@ -243,12 +270,30 @@ export function computeMonthlyReports(
             multiplePunchDays += 1;
           }
 
-          // Break deduction applies to 8h+ shift workers on continuous 2-punch shifts (>= 5h)
-          // If employee already punched out for break (multiple punches), break gap is already excluded from paired hours
-          if (breakAppliesToShift && !isMultiple && machineHours >= 5) {
-            breakDeduction = Math.min(policy.breakDeductionHours, machineHours);
+          // Break deduction applies to full-time (8h+) workers on shifts >= 5h.
+          // On 2-punch shifts: deduct full break (e.g. 0.5h from 8.5h raw => 8.0h net).
+          // On multi-punch shifts: deduct only any remaining unrecorded break gap.
+          if (breakAppliesToShift && machineHours >= 5) {
+            if (!isMultiple) {
+              breakDeduction = Math.min(policy.breakDeductionHours, machineHours);
+            } else {
+              const remainingBreak = Math.max(
+                0,
+                policy.breakDeductionHours - metrics.recordedBreakGapHours
+              );
+              breakDeduction = Math.min(remainingBreak, machineHours);
+            }
           }
-          dayFinalHours = Math.max(0, machineHours - breakDeduction);
+
+          const netBeforeCap = Math.max(0, machineHours - breakDeduction);
+          // Strict daily max cap: 8h max/day for 8h staff and 4h staff (flexible arrival/departure times allowed)
+          dayFinalHours = enforceDailyCap
+            ? Math.min(netBeforeCap, dailyMaxHours)
+            : netBeforeCap;
+
+          if (!remarks && enforceDailyCap && netBeforeCap > dailyMaxHours + 0.01) {
+            remarks = `Capped at ${dailyMaxHours}h/day`;
+          }
         }
       } else if (isWeeklyOff) {
         status = 'Weekly Off';
