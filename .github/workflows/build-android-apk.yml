@@ -81,12 +81,13 @@ jobs:
             gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${process.env.VERSION_NAME}"`);
             fs.writeFileSync(gradlePath, gradle, "utf8");
 
-            // 2. Copy native ZKTecoPlugin.java, FileExportPlugin.java, AppUpdaterPlugin.java, and MainActivity.java
+            // 2. Copy native ZKTecoPlugin.java, FileExportPlugin.java, AppUpdaterPlugin.java, GoogleAuthPlugin.java, and MainActivity.java
             const javaPkgDir = "android/app/src/main/java/com/tmsultimate/payroll";
             fs.mkdirSync(javaPkgDir, { recursive: true });
             fs.copyFileSync("android-native/ZKTecoPlugin.java", path.join(javaPkgDir, "ZKTecoPlugin.java"));
             fs.copyFileSync("android-native/FileExportPlugin.java", path.join(javaPkgDir, "FileExportPlugin.java"));
             fs.copyFileSync("android-native/AppUpdaterPlugin.java", path.join(javaPkgDir, "AppUpdaterPlugin.java"));
+            fs.copyFileSync("android-native/GoogleAuthPlugin.java", path.join(javaPkgDir, "GoogleAuthPlugin.java"));
             fs.copyFileSync("android-native/MainActivity.java", path.join(javaPkgDir, "MainActivity.java"));
 
             // 3. Configure AndroidManifest.xml with cleartext LAN traffic, network & in-app install permissions

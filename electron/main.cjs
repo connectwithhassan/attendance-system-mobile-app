@@ -1,15 +1,15 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, net, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { syncZKTecoDeviceNode } = require('./zkteco.cjs');
 
-// Serve bundled dist/ under our Firebase-authorized HTTPS origin so Google Sign-In works natively
-const APP_HOST = 'ais-pre-lneducaonrx5nsggvul2j6-67786860951.asia-east1.run.app';
-const APP_ORIGIN = `https://${APP_HOST}`;
+const CHROME_WIN_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -27,6 +27,7 @@ const MIME_TYPES = {
   '.webmanifest': 'application/manifest+json',
 };
 
+let staticServer = null;
 let mainWindow = null;
 
 function isAllowedUpdateUrl(rawUrl) {
@@ -37,12 +38,73 @@ function isAllowedUpdateUrl(rawUrl) {
     return (
       host === 'github.com' ||
       host.endsWith('.github.com') ||
+      host === 'api.github.com' ||
       host === 'githubusercontent.com' ||
       host.endsWith('.githubusercontent.com')
     );
   } catch {
     return false;
   }
+}
+
+function fetchJsonNode(url, redirectCount = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirectCount > 6) {
+      reject(new Error('Too many redirects.'));
+      return;
+    }
+    if (!isAllowedUpdateUrl(url)) {
+      reject(new Error('Blocked request to untrusted host.'));
+      return;
+    }
+    const req = https.get(
+      url,
+      {
+        headers: {
+          'User-Agent': 'TMS-Ultimate-Desktop-Updater',
+          Accept: 'application/vnd.github+json',
+          'Cache-Control': 'no-cache',
+        },
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (
+          status === 301 ||
+          status === 302 ||
+          status === 303 ||
+          status === 307 ||
+          status === 308
+        ) {
+          const nextUrl = res.headers.location;
+          res.resume();
+          if (!nextUrl) {
+            reject(new Error('Redirect missing Location header.'));
+            return;
+          }
+          fetchJsonNode(nextUrl, redirectCount + 1).then(resolve).catch(reject);
+          return;
+        }
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          if (status < 200 || status >= 300) {
+            reject(new Error(`HTTP ${status}`));
+            return;
+          }
+          try {
+            resolve(JSON.parse(body));
+          } catch {
+            reject(new Error('Invalid JSON response from GitHub.'));
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('GitHub check timed out.')));
+  });
 }
 
 function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) {
@@ -113,77 +175,64 @@ function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) 
     );
 
     req.on('error', (err) => reject(err));
-    req.setTimeout(30000, () => {
+    req.setTimeout(60000, () => {
       req.destroy(new Error('Download timed out. Check your internet connection and retry.'));
     });
   });
 }
 
-function registerLocalHttpsAppHost(distDir) {
-  session.defaultSession.protocol.handle('https', (request) => {
-    let parsed;
-    try {
-      parsed = new URL(request.url);
-    } catch {
-      return net.fetch(request, { bypassCustomProtocolHandlers: true });
-    }
+function startStaticDistServer(distDir) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const reqUrl = (req.url || '/').split('?')[0];
+      let relPath = decodeURIComponent(reqUrl);
+      if (relPath === '/' || relPath === '') relPath = '/index.html';
 
-    // Only intercept our virtual app host; forward all real HTTPS traffic (Firebase, Google Auth, GitHub) untouched
-    if (parsed.hostname.toLowerCase() !== APP_HOST) {
-      return net.fetch(request, { bypassCustomProtocolHandlers: true });
-    }
+      const normalized = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+      let filePath = path.join(distDir, normalized);
 
-    let relPath = decodeURIComponent(parsed.pathname || '/');
-    if (relPath === '/' || relPath === '') relPath = '/index.html';
+      if (!filePath.startsWith(distDir)) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
 
-    const normalized = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
-    let filePath = path.join(distDir, normalized);
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(distDir, 'index.html');
+      }
 
-    if (!filePath.startsWith(distDir)) {
-      return new Response('Forbidden', { status: 403 });
-    }
-
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      filePath = path.join(distDir, 'index.html');
-    }
-
-    const ext = path.extname(filePath).toLowerCase();
-    const body = fs.readFileSync(filePath);
-    return new Response(body, {
-      status: 200,
-      headers: {
+      const ext = path.extname(filePath).toLowerCase();
+      res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
         'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
-      },
+      });
+      fs.createReadStream(filePath).pipe(res);
+    });
+
+    server.on('error', (err) => {
+      if (err.code === 'EADDRINUSE') {
+        server.listen(0, '127.0.0.1', () => {
+          const addr = server.address();
+          resolve({ server, port: addr.port });
+        });
+      } else {
+        reject(err);
+      }
+    });
+
+    server.listen(18745, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, port: addr.port });
     });
   });
-}
-
-function isAuthPopupUrl(rawUrl) {
-  try {
-    const u = new URL(rawUrl);
-    const host = u.hostname.toLowerCase();
-    return (
-      host === 'accounts.google.com' ||
-      host.endsWith('.firebaseapp.com') ||
-      host.endsWith('.google.com') ||
-      host === 'google.com' ||
-      host.endsWith('.googleusercontent.com') ||
-      host.endsWith('.gstatic.com') ||
-      host === APP_HOST ||
-      host === 'localhost' ||
-      host === '127.0.0.1'
-    );
-  } catch {
-    return false;
-  }
 }
 
 async function createMainWindow() {
   const distDir = path.join(__dirname, '..', 'dist');
   const iconPath = path.join(__dirname, '..', 'public', 'pwa-512x512.png');
 
-  registerLocalHttpsAppHost(distDir);
+  const { server, port } = await startStaticDistServer(distDir);
+  staticServer = server;
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -202,46 +251,142 @@ async function createMainWindow() {
     },
   });
 
-  // Remove "Electron/x.y.z" from User-Agent so Google OAuth popup works smoothly
-  const cleanUa = mainWindow.webContents
-    .getUserAgent()
-    .replace(/\sElectron\/[^\s]+/g, '');
-  mainWindow.webContents.setUserAgent(cleanUa);
+  mainWindow.webContents.setUserAgent(CHROME_WIN_UA);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAuthPopupUrl(url)) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          width: 520,
-          height: 680,
-          autoHideMenuBar: true,
-          webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-          },
-        },
-      };
-    }
     if (/^https?:\/\//i.test(url)) {
       void shell.openExternal(url);
     }
     return { action: 'deny' };
   });
 
-  mainWindow.webContents.on('did-create-window', (childWin) => {
-    childWin.webContents.setUserAgent(cleanUa);
-  });
-
-  await mainWindow.loadURL(`${APP_ORIGIN}/`);
+  await mainWindow.loadURL(`http://localhost:${port}`);
 }
+
+// IPC: Clean Native Google OIDC Sign-In window (no protocol interception, no unauthorized-domain)
+ipcMain.handle('auth:googleSignIn', async (_event, { authUrl, redirectUri }) => {
+  if (
+    typeof authUrl !== 'string' ||
+    !authUrl.startsWith('https://accounts.google.com/o/oauth2/v2/auth?')
+  ) {
+    throw new Error('Invalid Google Sign-In URL.');
+  }
+  const expectedPrefix = String(redirectUri || '').trim();
+  if (!expectedPrefix.startsWith('https://')) {
+    throw new Error('Invalid OAuth redirect URI.');
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const authWin = new BrowserWindow({
+      width: 500,
+      height: 680,
+      parent: mainWindow || undefined,
+      modal: Boolean(mainWindow),
+      title: 'Sign in with Google — TMS Ultimate',
+      autoHideMenuBar: true,
+      backgroundColor: '#FFFFFF',
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+
+    authWin.webContents.setUserAgent(CHROME_WIN_UA);
+
+    const finishSuccess = (idToken) => {
+      if (settled) return;
+      settled = true;
+      if (!authWin.isDestroyed()) authWin.close();
+      resolve({ idToken });
+    };
+
+    const finishError = (message) => {
+      if (settled) return;
+      settled = true;
+      if (!authWin.isDestroyed()) authWin.close();
+      reject(new Error(message));
+    };
+
+    const inspectUrl = (rawUrl, event) => {
+      if (settled || !rawUrl || !rawUrl.startsWith(expectedPrefix)) return;
+      try {
+        const u = new URL(rawUrl);
+        const hashParams = new URLSearchParams(u.hash.startsWith('#') ? u.hash.slice(1) : u.hash);
+        const idToken = hashParams.get('id_token') || u.searchParams.get('id_token');
+        const err = hashParams.get('error') || u.searchParams.get('error');
+        if (idToken) {
+          if (event && typeof event.preventDefault === 'function') {
+            event.preventDefault();
+          }
+          finishSuccess(idToken);
+        } else if (err) {
+          if (event && typeof event.preventDefault === 'function') {
+            event.preventDefault();
+          }
+          finishError(err === 'access_denied' ? 'POPUP_CLOSED' : `Google sign-in error: ${err}`);
+        }
+      } catch {
+        // wait for full redirect URL
+      }
+    };
+
+    authWin.webContents.on('will-redirect', (event, url) => inspectUrl(url, event));
+    authWin.webContents.on('did-redirect-navigation', (_event, url) => inspectUrl(url));
+    authWin.webContents.on('will-navigate', (event, url) => inspectUrl(url, event));
+    authWin.webContents.on('did-navigate', (_event, url) => inspectUrl(url));
+    authWin.webContents.on('did-navigate-in-page', (_event, url) => inspectUrl(url));
+
+    authWin.on('closed', () => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('POPUP_CLOSED'));
+      }
+    });
+
+    void authWin.loadURL(authUrl);
+  });
+});
 
 // IPC: Direct LAN TCP/UDP ZKTeco biometric sync
 ipcMain.handle('zk:sync', async (_event, { ip, port }) => {
   return syncZKTecoDeviceNode(ip, port, 9000, 0);
 });
 
-// IPC: In-App Windows EXE Self-Update (downloads, replaces portable EXE, relaunches automatically)
+// IPC: Native GitHub Releases check (no CORS or browser cache issues, with latest.json fallback)
+ipcMain.handle('app:checkUpdate', async (_event, { repo }) => {
+  const cleanRepo = String(repo || '')
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
+  if (!cleanRepo || !cleanRepo.includes('/')) {
+    throw new Error('Invalid GitHub repository slug.');
+  }
+
+  try {
+    const release = await fetchJsonNode(
+      `https://api.github.com/repos/${cleanRepo}/releases/latest`
+    );
+    return { source: 'api', release };
+  } catch (apiErr) {
+    try {
+      const manifest = await fetchJsonNode(
+        `https://github.com/${cleanRepo}/releases/latest/download/latest.json`
+      );
+      return { source: 'manifest', manifest };
+    } catch {
+      throw apiErr;
+    }
+  }
+});
+
+function psSingleQuote(value) {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+// IPC: In-App Windows EXE Self-Update using PowerShell (cross-drive, space-safe, no stdin crash)
 ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   if (!isAllowedUpdateUrl(downloadUrl)) {
     throw new Error('Only official GitHub Releases HTTPS URLs are allowed for auto-update.');
@@ -256,7 +401,6 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
     }
   });
 
-  // Verify downloaded binary is a real Windows PE executable ("MZ" header + > 5 MB)
   const stat = fs.statSync(downloadedExe);
   const header = Buffer.alloc(2);
   const fd = fs.openSync(downloadedExe, 'r');
@@ -272,31 +416,55 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
 
   const currentExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
   if (process.platform === 'win32' && currentExe.toLowerCase().endsWith('.exe')) {
-    const batPath = path.join(tempDir, `tms-self-update-${Date.now()}.cmd`);
-    const batContent = [
-      '@echo off',
-      'timeout /t 2 /nobreak > nul',
-      ':retry',
-      `move /y "${downloadedExe}" "${currentExe}" > nul 2>&1`,
-      'if errorlevel 1 (',
-      '  timeout /t 1 /nobreak > nul',
-      '  goto retry',
-      ')',
-      `start "" "${currentExe}"`,
-      'del "%~f0"',
+    const ps1Path = path.join(tempDir, `tms-self-update-${Date.now()}.ps1`);
+    const ps1Content = [
+      '$ErrorActionPreference = "SilentlyContinue"',
+      `$src = ${psSingleQuote(downloadedExe)}`,
+      `$dst = ${psSingleQuote(currentExe)}`,
+      '$replaced = $false',
+      'Start-Sleep -Milliseconds 1500',
+      'for ($i = 0; $i -lt 40; $i++) {',
+      '  try {',
+      '    Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop',
+      '    $replaced = $true',
+      '    break',
+      '  } catch {',
+      '    Start-Sleep -Milliseconds 500',
+      '  }',
+      '}',
+      'if ($replaced) {',
+      '  Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue',
+      '  Start-Process -FilePath $dst',
+      '} else {',
+      '  Start-Process -FilePath $src',
+      '}',
+      'Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue',
     ].join('\r\n');
 
-    fs.writeFileSync(batPath, batContent, 'utf8');
-    const child = spawn('cmd.exe', ['/c', batPath], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
+    fs.writeFileSync(ps1Path, ps1Content, 'utf8');
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-WindowStyle',
+        'Hidden',
+        '-File',
+        ps1Path,
+      ],
+      {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      }
+    );
     child.unref();
 
     setTimeout(() => {
-      app.quit();
-    }, 350);
+      app.exit(0);
+    }, 400);
 
     return {
       ok: true,
@@ -374,6 +542,10 @@ if (!gotLock) {
   app.whenReady().then(createMainWindow);
 
   app.on('window-all-closed', () => {
+    if (staticServer) {
+      staticServer.close();
+      staticServer = null;
+    }
     if (process.platform !== 'darwin') {
       app.quit();
     }

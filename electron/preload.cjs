@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld('tmsDesktop', {
   openFile: (filePath) => ipcRenderer.invoke('file:open', { filePath }),
   showInFolder: (filePath) => ipcRenderer.invoke('file:showInFolder', { filePath }),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', { url }),
+  googleSignIn: (authUrl, redirectUri) =>
+    ipcRenderer.invoke('auth:googleSignIn', { authUrl, redirectUri }),
+  checkUpdate: (repo) => ipcRenderer.invoke('app:checkUpdate', { repo }),
   installUpdate: (downloadUrl) => ipcRenderer.invoke('app:installUpdate', { downloadUrl }),
   onUpdateProgress: (callback) => {
     const handler = (_event, payload) => callback(payload);

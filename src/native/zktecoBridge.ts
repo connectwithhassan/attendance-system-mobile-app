@@ -39,6 +39,29 @@ export interface TmsDesktopBridge {
   openFile: (filePath: string) => Promise<void>;
   showInFolder: (filePath: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
+  googleSignIn?: (authUrl: string, redirectUri: string) => Promise<{ idToken: string }>;
+  checkUpdate?: (repo: string) => Promise<{
+    source: 'api' | 'manifest';
+    release?: {
+      tag_name?: string;
+      html_url?: string;
+      published_at?: string;
+      body?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    };
+    manifest?: {
+      version?: string;
+      build?: number;
+      tag?: string;
+      apkUrl?: string;
+      latestApkUrl?: string;
+      exeUrl?: string;
+      latestExeUrl?: string;
+      releaseUrl?: string;
+      notes?: string;
+      publishedAt?: string;
+    };
+  }>;
   installUpdate: (downloadUrl: string) => Promise<{
     ok: boolean;
     restarting?: boolean;

@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { registerPlugin } from '@capacitor/core';
 import {
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
+import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  isRunningInsideAndroidApk,
+  isRunningInsideWindowsExe,
+} from '../native/zktecoBridge';
 import {
   collection,
   deleteDoc,
@@ -38,6 +46,42 @@ import type {
 } from '../types';
 
 export type CloudSyncStatus = 'signed-out' | 'connecting' | 'synced' | 'syncing' | 'error';
+
+interface GoogleAuthNativePlugin {
+  signIn(options: { authUrl: string; redirectUri: string }): Promise<{ idToken: string }>;
+}
+
+const GoogleAuthNative = registerPlugin<GoogleAuthNativePlugin>('GoogleAuth');
+
+function createOidcNonce(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function buildGoogleOidcRequest(): { authUrl: string; redirectUri: string } {
+  const clientId = (firebaseConfig.oAuthClientId || '').trim();
+  const authDomain = (firebaseConfig.authDomain || '').trim();
+  const redirectUri = `https://${authDomain}/__/auth/handler`;
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'id_token',
+    scope: 'openid email profile',
+    nonce: createOidcNonce(),
+    prompt: 'select_account',
+  });
+  return {
+    authUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+    redirectUri,
+  };
+}
 
 const VALID_WEEKLY_OFFS: DayOfWeekName[] = [
   'Sunday',
@@ -559,18 +603,33 @@ export function useFirestoreSync({
     setError(null);
     setStatus('connecting');
     try {
-      await signInWithPopup(auth, googleProvider);
+      if (isRunningInsideWindowsExe() && window.tmsDesktop?.googleSignIn) {
+        const { authUrl, redirectUri } = buildGoogleOidcRequest();
+        const { idToken } = await window.tmsDesktop.googleSignIn(authUrl, redirectUri);
+        await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+      } else if (isRunningInsideAndroidApk()) {
+        const { authUrl, redirectUri } = buildGoogleOidcRequest();
+        const { idToken } = await GoogleAuthNative.signIn({ authUrl, redirectUri });
+        await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+      } else {
+        await signInWithPopup(auth, googleProvider);
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        rawMsg.includes('POPUP_CLOSED')
+      ) {
         setStatus('signed-out');
         return;
       }
       setStatus('error');
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Google Sign-In failed. Allow popups and try again.'
+        rawMsg
+          ? rawMsg.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
+          : 'Google Sign-In failed. Please try again.'
       );
     }
   }, []);

@@ -108,28 +108,92 @@ export function useAppUpdater() {
       setError(null);
 
       try {
-        const res = await fetch(`https://api.github.com/repos/${targetRepo}/releases/latest`, {
-          headers: { Accept: 'application/vnd.github+json' },
-        });
-
-        if (res.status === 404) {
-          setStatus('error');
-          setError(
-            'No public GitHub Release found yet. Ensure the repository is Public and push to main to build the APK & EXE release.'
-          );
-          return;
-        }
-        if (!res.ok) {
-          throw new Error(`GitHub API responded with HTTP ${res.status}`);
-        }
-
-        const release = (await res.json()) as {
+        let release: {
           tag_name?: string;
           html_url?: string;
           published_at?: string;
           body?: string;
           assets?: Array<{ name?: string; browser_download_url?: string }>;
-        };
+        } | null = null;
+        let manifest: {
+          version?: string;
+          build?: number;
+          tag?: string;
+          apkUrl?: string;
+          latestApkUrl?: string;
+          exeUrl?: string;
+          latestExeUrl?: string;
+          releaseUrl?: string;
+          notes?: string;
+          publishedAt?: string;
+        } | null = null;
+
+        // Inside Windows Electron EXE, check via native Node HTTPS (no CORS / cache issues, with latest.json fallback)
+        if (isWindows && window.tmsDesktop?.checkUpdate) {
+          const nativeRes = await window.tmsDesktop.checkUpdate(targetRepo);
+          if (nativeRes.source === 'api' && nativeRes.release) {
+            release = nativeRes.release;
+          } else if (nativeRes.source === 'manifest' && nativeRes.manifest) {
+            manifest = nativeRes.manifest;
+          }
+        } else {
+          const res = await fetch(`https://api.github.com/repos/${targetRepo}/releases/latest`, {
+            headers: { Accept: 'application/vnd.github+json' },
+            cache: 'no-store',
+          });
+          if (res.status === 404) {
+            setStatus('error');
+            setError(
+              'No public GitHub Release found yet. Ensure the repository is Public and push to main to build the APK & EXE release.'
+            );
+            return;
+          }
+          if (!res.ok) {
+            throw new Error(`GitHub API responded with HTTP ${res.status}`);
+          }
+          release = (await res.json()) as NonNullable<typeof release>;
+        }
+
+        const platformLabel = isWindows ? 'Windows EXE' : 'Android APK';
+
+        if (manifest && !release) {
+          const tagName = manifest.tag || `v${manifest.version || '1.0.0'}`;
+          const latestVersion = (manifest.version || tagName).replace(/^v/i, '');
+          const [, , patchNum] = parseSemverParts(latestVersion);
+          const latestBuild = manifest.build || patchNum;
+          const apkUrl =
+            manifest.latestApkUrl ||
+            manifest.apkUrl ||
+            `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.apk`;
+          const exeUrl =
+            manifest.latestExeUrl ||
+            manifest.exeUrl ||
+            `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.exe`;
+          const hasUpdate = isRemoteNewer(latestVersion, latestBuild, APP_VERSION, APP_BUILD);
+
+          const info: AppUpdateInfo = {
+            latestVersion,
+            latestBuild,
+            tagName,
+            apkUrl,
+            exeUrl,
+            downloadUrl: isWindows ? exeUrl : apkUrl,
+            platformLabel,
+            releaseUrl: manifest.releaseUrl || `https://github.com/${targetRepo}/releases/latest`,
+            publishedAt: manifest.publishedAt || new Date().toISOString(),
+            notes: manifest.notes || `New ${platformLabel} release available.`,
+            hasUpdate,
+          };
+          setUpdateInfo(info);
+          setLastCheckedAt(new Date().toISOString());
+          setStatus(hasUpdate ? 'available' : 'up-to-date');
+          if (hasUpdate) setBannerDismissed(false);
+          return;
+        }
+
+        if (!release) {
+          throw new Error('Empty GitHub release response.');
+        }
 
         const tagName = release.tag_name || 'v1.0.0';
         const latestVersion = tagName.replace(/^v/i, '');
@@ -151,8 +215,16 @@ export function useAppUpdater() {
           latestExeAsset?.browser_download_url ||
           `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.exe`;
 
-        const hasUpdate = isRemoteNewer(latestVersion, latestBuild, APP_VERSION, APP_BUILD);
-        const platformLabel = isWindows ? 'Windows EXE' : 'Android APK';
+        const isNewer = isRemoteNewer(latestVersion, latestBuild, APP_VERSION, APP_BUILD);
+
+        // On Windows, wait until build-windows-exe has actually attached the .exe asset to this release!
+        if (isWindows && isNewer && !latestExeAsset) {
+          setStatus('error');
+          setError(
+            `Release v${latestVersion} is currently building the Windows EXE on GitHub Actions. Wait ~2 minutes and click Check for Update again.`
+          );
+          return;
+        }
 
         const info: AppUpdateInfo = {
           latestVersion,
@@ -167,22 +239,29 @@ export function useAppUpdater() {
           notes:
             (release.body || '').split('\n')[0]?.trim() ||
             `New ${platformLabel} release available.`,
-          hasUpdate,
+          hasUpdate: isNewer,
         };
 
         setUpdateInfo(info);
         setLastCheckedAt(new Date().toISOString());
-        setStatus(hasUpdate ? 'available' : 'up-to-date');
-        if (hasUpdate) {
+        setStatus(isNewer ? 'available' : 'up-to-date');
+        if (isNewer) {
           setBannerDismissed(false);
         }
       } catch (err) {
         setStatus('error');
-        setError(
-          err instanceof Error
-            ? `Could not check GitHub Releases (${err.message}).`
-            : 'Could not reach GitHub Releases. Verify internet connection and public repository access.'
-        );
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('404')) {
+          setError(
+            'No public GitHub Release found. Make sure your GitHub repo is set to Public so the app can check updates.'
+          );
+        } else {
+          setError(
+            msg
+              ? `Could not check GitHub Releases (${msg}).`
+              : 'Could not reach GitHub Releases. Verify internet connection and public repository access.'
+          );
+        }
       }
     },
     [repo, isWindows]
@@ -219,14 +298,22 @@ export function useAppUpdater() {
     }
   }, [updateInfo, installing, isWindows]);
 
-  // Automatic background update check on launch when repository is configured
+  // Automatic background update check on launch and every 15 minutes
   useEffect(() => {
     if (!repo || !repo.includes('/')) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     const timer = setTimeout(() => {
       void checkForUpdate(repo);
-    }, 1800);
-    return () => clearTimeout(timer);
+    }, 1500);
+    const interval = setInterval(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        void checkForUpdate(repo);
+      }
+    }, 15 * 60 * 1000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(interval);
+    };
   }, [repo, checkForUpdate]);
 
   return {
