@@ -24,6 +24,8 @@ export const DEFAULT_POLICY: PayrollPolicy = {
   officeStartTime: '09:00',
   officeEndTime: '17:30',
   strictOfficeWindow: true,
+  brandPrimaryColor: '#0F766E',
+  brandSurfaceColor: '#0F172A',
   deviceIp: '192.168.0.194',
   devicePort: 4370,
 };

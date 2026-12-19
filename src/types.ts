@@ -58,7 +58,11 @@ export interface PayrollPolicy {
   breakShiftThresholdHours: number; // Applies when employee shiftHours >= 8
   officeStartTime: string; // Fixed arrival HH:mm (default "09:00")
   officeEndTime: string; // Fixed departure HH:mm (default "17:30")
-  strictOfficeWindow: boolean; // Clamp punches to office window, deduct late/early, cap daily hours at shiftHours
+  strictOfficeWindow: boolean; // Enforce max 8h/day cap for 8h and 4h staff
+  brandPrimaryColor?: string; // Hex accent color e.g. "#0F766E"
+  brandSurfaceColor?: string; // Hex dark surface color e.g. "#0F172A"
+  companyLogoDataUrl?: string; // Compact PNG data URL stored locally for header & PDFs
+  logoExtractedColors?: string[]; // Palette swatches auto-picked from uploaded company logo
   deviceIp: string;
   devicePort: number;
 }

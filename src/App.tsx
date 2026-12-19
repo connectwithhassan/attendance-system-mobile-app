@@ -51,6 +51,7 @@ import {
   type SavedExportResult,
 } from './native/fileExportBridge';
 import type { DayOfWeekName } from './types';
+import { applyBrandTheme } from './utils/brandTheme';
 
 type NavTab = 'overview' | 'attendance' | 'employees' | 'payroll' | 'sync';
 
@@ -102,6 +103,10 @@ export default function App() {
   useEffect(() => {
     saveStore(store);
   }, [store]);
+
+  useEffect(() => {
+    applyBrandTheme(store.policy.brandPrimaryColor, store.policy.brandSurfaceColor);
+  }, [store.policy.brandPrimaryColor, store.policy.brandSurfaceColor]);
 
   useEffect(() => {
     return () => {
@@ -604,11 +609,22 @@ export default function App() {
         {/* Desktop Sidebar (lg+) */}
         <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white">
           <div className="flex h-16 items-center gap-2.5 border-b border-slate-200 px-6">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 font-display text-sm font-bold text-white">
-              T
-            </div>
-            <span className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-              TMS Ultimate
+            {store.policy.companyLogoDataUrl ? (
+              <img
+                src={store.policy.companyLogoDataUrl}
+                alt={store.policy.companyName || 'Company logo'}
+                className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+              />
+            ) : (
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 font-display text-sm font-bold text-white">
+                {(store.policy.companyName || 'T').trim().charAt(0).toUpperCase() || 'T'}
+              </div>
+            )}
+            <span
+              title={store.policy.companyName || 'TMS Ultimate'}
+              className="font-display text-base font-bold tracking-tight text-slate-900 truncate whitespace-nowrap"
+            >
+              {store.policy.companyName?.trim() || 'TMS Ultimate'}
             </span>
           </div>
 
@@ -676,11 +692,19 @@ export default function App() {
           {/* Compact Top App Bar (Mobile 54px / Desktop 64px) */}
           <header className="sticky top-0 z-30 flex min-h-14 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 pt-safe backdrop-blur-md lg:h-16 lg:gap-8 lg:px-8">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 font-display text-xs font-bold text-white lg:hidden">
-                T
-              </div>
+              {store.policy.companyLogoDataUrl ? (
+                <img
+                  src={store.policy.companyLogoDataUrl}
+                  alt={store.policy.companyName || 'Company logo'}
+                  className="h-7 w-7 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5 lg:hidden"
+                />
+              ) : (
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 font-display text-xs font-bold text-white lg:hidden">
+                  {(store.policy.companyName || 'T').trim().charAt(0).toUpperCase() || 'T'}
+                </div>
+              )}
               <span className="font-display text-base font-bold tracking-tight text-slate-900 truncate whitespace-nowrap lg:text-lg">
-                <span className="lg:hidden">TMS Ultimate</span>
+                <span className="lg:hidden">{store.policy.companyName?.trim() || 'TMS Ultimate'}</span>
                 <span className="hidden lg:inline">{activeNavMeta.label}</span>
               </span>
             </div>

@@ -54,6 +54,20 @@
           "type": "boolean",
           "description": "Whether punches are clamped to fixed office hours and daily hours capped at shift duration."
         },
+        "brandPrimaryColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Company primary accent hex color extracted from logo or chosen by HR."
+        },
+        "brandSurfaceColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Company dark header/sidebar hex color extracted from logo or chosen by HR."
+        },
         "deviceIp": {
           "type": "string",
           "minLength": 1,

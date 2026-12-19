@@ -14,6 +14,11 @@ import {
   utf8ToBase64,
   type SavedExportResult,
 } from '../native/fileExportBridge';
+import {
+  DEFAULT_BRAND_PRIMARY,
+  DEFAULT_BRAND_SURFACE,
+  hexToRgb,
+} from '../utils/brandTheme';
 
 const XLSX_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -262,18 +267,34 @@ export async function exportAttendancePdf(
 ): Promise<SavedExportResult> {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const periodLabel = formatMonthLabel(month);
+  const surfaceRgb = hexToRgb(policy.brandSurfaceColor || DEFAULT_BRAND_SURFACE);
+  const primaryRgb = hexToRgb(policy.brandPrimaryColor || DEFAULT_BRAND_PRIMARY);
+  const hasPngLogo =
+    typeof policy.companyLogoDataUrl === 'string' &&
+    policy.companyLogoDataUrl.startsWith('data:image/png;base64,');
 
   // Page 1 Header
-  doc.setFillColor(15, 23, 42);
+  doc.setFillColor(surfaceRgb[0], surfaceRgb[1], surfaceRgb[2]);
   doc.rect(0, 0, 297, 22, 'F');
+  let titleX = 14;
+  if (hasPngLogo && policy.companyLogoDataUrl) {
+    try {
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(12, 4, 14, 14, 1.5, 1.5, 'F');
+      doc.addImage(policy.companyLogoDataUrl, 'PNG', 13, 5, 12, 12);
+      titleX = 30;
+    } catch {
+      titleX = 14;
+    }
+  }
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
-  doc.text(`${policy.companyName} — Attendance Summary Report`, 14, 10);
+  doc.text(`${policy.companyName} — Attendance Summary Report`, titleX, 10);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(203, 213, 225);
-  doc.text(`Period: ${periodLabel}   |   Employees: ${reports.length}   |   Sorted by User ID`, 14, 17);
+  doc.text(`Period: ${periodLabel}   |   Employees: ${reports.length}   |   Sorted by User ID`, titleX, 17);
 
   autoTable(doc, {
     startY: 28,
@@ -310,7 +331,7 @@ export async function exportAttendancePdf(
       String(r.absentDays),
     ]),
     styles: { fontSize: 8.5, cellPadding: 2.5, textColor: [30, 41, 59] },
-    headStyles: { fillColor: [15, 118, 110], textColor: [255, 255, 255], fontStyle: 'bold' },
+    headStyles: { fillColor: primaryRgb, textColor: [255, 255, 255], fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     columnStyles: {
       0: { halign: 'right', cellWidth: 11 },
@@ -331,7 +352,7 @@ export async function exportAttendancePdf(
 
   // Subsequent pages: Complete Daily Logs
   doc.addPage('a4', 'landscape');
-  doc.setFillColor(15, 23, 42);
+  doc.setFillColor(surfaceRgb[0], surfaceRgb[1], surfaceRgb[2]);
   doc.rect(0, 0, 297, 18, 'F');
   doc.setTextColor(248, 250, 252);
   doc.setFont('helvetica', 'bold');
@@ -375,7 +396,7 @@ export async function exportAttendancePdf(
     ]],
     body: allDailyBody,
     styles: { fontSize: 7.5, cellPadding: 1.8, textColor: [30, 41, 59] },
-    headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
+    headStyles: { fillColor: surfaceRgb, textColor: [255, 255, 255], fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     didParseCell: (data) => {
       if (data.section === 'body' && data.column.index === 4) {
@@ -421,6 +442,11 @@ export async function exportSalarySlipsPdf(
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const periodLabel = formatMonthLabel(month);
   const cur = policy.currencySymbol;
+  const surfaceRgb = hexToRgb(policy.brandSurfaceColor || DEFAULT_BRAND_SURFACE);
+  const primaryRgb = hexToRgb(policy.brandPrimaryColor || DEFAULT_BRAND_PRIMARY);
+  const hasPngLogo =
+    typeof policy.companyLogoDataUrl === 'string' &&
+    policy.companyLogoDataUrl.startsWith('data:image/png;base64,');
 
   reports.forEach((r, idx) => {
     if (idx > 0) {
@@ -428,18 +454,29 @@ export async function exportSalarySlipsPdf(
     }
 
     // Top Band
-    doc.setFillColor(15, 23, 42);
+    doc.setFillColor(surfaceRgb[0], surfaceRgb[1], surfaceRgb[2]);
     doc.rect(0, 0, 210, 32, 'F');
+    let slipTitleX = 16;
+    if (hasPngLogo && policy.companyLogoDataUrl) {
+      try {
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(14, 7, 18, 18, 2, 2, 'F');
+        doc.addImage(policy.companyLogoDataUrl, 'PNG', 15.5, 8.5, 15, 15);
+        slipTitleX = 36;
+      } catch {
+        slipTitleX = 16;
+      }
+    }
     doc.setTextColor(248, 250, 252);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(16);
-    doc.text(policy.companyName, 16, 14);
+    doc.text(policy.companyName, slipTitleX, 14);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
     doc.setTextColor(203, 213, 225);
-    doc.text('INDIVIDUAL MONTHLY SALARY SLIP', 16, 22);
+    doc.text('INDIVIDUAL MONTHLY SALARY SLIP', slipTitleX, 22);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(45, 212, 191);
+    doc.setTextColor(226, 232, 240);
     doc.text(periodLabel.toUpperCase(), 194, 22, { align: 'right' });
 
     // Employee Profile Box
@@ -491,7 +528,7 @@ export async function exportSalarySlipsPdf(
         `${r.attendancePct.toFixed(1)}%`,
       ]],
       styles: { fontSize: 8.5, cellPadding: 3, halign: 'center' },
-      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] },
+      headStyles: { fillColor: surfaceRgb, textColor: [255, 255, 255] },
       margin: { left: 16, right: 16 },
     });
 
@@ -542,7 +579,7 @@ export async function exportSalarySlipsPdf(
         ['Loan (Deduction)', 'Monthly loan installment recovery', `- ${r.loan.toLocaleString('en-US')}`],
       ],
       styles: { fontSize: 9, cellPadding: 3.2, textColor: [30, 41, 59] },
-      headStyles: { fillColor: [15, 118, 110], textColor: [255, 255, 255] },
+      headStyles: { fillColor: primaryRgb, textColor: [255, 255, 255] },
       alternateRowStyles: { fillColor: [248, 250, 252] },
       columnStyles: {
         2: { halign: 'right', fontStyle: 'bold' },
@@ -553,7 +590,7 @@ export async function exportSalarySlipsPdf(
     const afterSalY = (doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 195;
 
     // Net Salary Payable Box
-    doc.setFillColor(15, 23, 42);
+    doc.setFillColor(surfaceRgb[0], surfaceRgb[1], surfaceRgb[2]);
     doc.roundedRect(16, afterSalY + 8, 178, 18, 2, 2, 'F');
     doc.setTextColor(203, 213, 225);
     doc.setFont('helvetica', 'normal');
@@ -564,15 +601,13 @@ export async function exportSalarySlipsPdf(
     doc.setFontSize(15);
     doc.text(formatMoney(r.netSalary, cur), 188, afterSalY + 19.5, { align: 'right' });
 
-    // Signatures Footer
+    // Employee Signature Footer
     const sigY = 262;
     doc.setDrawColor(148, 163, 184);
-    doc.line(16, sigY, 76, sigY);
     doc.line(134, sigY, 194, sigY);
     doc.setTextColor(100, 116, 139);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
-    doc.text('HR / Payroll Manager Signature', 16, sigY + 5);
     doc.text('Employee Signature', 194, sigY + 5, { align: 'right' });
 
     doc.setFontSize(7.5);

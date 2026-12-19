@@ -1,14 +1,19 @@
 import React, { useRef, useState } from 'react';
 import {
   CalendarPlus,
+  Check,
   Clock,
   Cloud,
   CloudOff,
   Download,
+  ImagePlus,
   LogOut,
   Monitor,
+  Palette,
   RefreshCw,
+  RotateCcw,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
   Wifi,
@@ -24,6 +29,15 @@ import {
   type ZkDevicePunch,
   type ZkDeviceUser,
 } from '../native/zktecoBridge';
+import {
+  analyzeCompanyLogoFile,
+  BRAND_THEME_PRESETS,
+  DEFAULT_BRAND_PRIMARY,
+  DEFAULT_BRAND_SURFACE,
+  deriveDarkSurfaceFromColor,
+  isValidHexColor,
+  normalizeAccessiblePrimary,
+} from '../utils/brandTheme';
 import { PWAInstallButton } from './PWAControls';
 
 interface DeviceAndSetupViewProps {
@@ -99,6 +113,19 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
   const punchFileRef = useRef<HTMLInputElement>(null);
   const settingsFileRef = useRef<HTMLInputElement>(null);
   const holidaysFileRef = useRef<HTMLInputElement>(null);
+  const logoFileRef = useRef<HTMLInputElement>(null);
+
+  // Company Logo & Auto Theme state
+  const [logoProcessing, setLogoProcessing] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [swatchTarget, setSwatchTarget] = useState<'primary' | 'surface'>('primary');
+
+  const activePrimary = isValidHexColor(policy.brandPrimaryColor)
+    ? policy.brandPrimaryColor.toUpperCase()
+    : DEFAULT_BRAND_PRIMARY;
+  const activeSurface = isValidHexColor(policy.brandSurfaceColor)
+    ? policy.brandSurfaceColor.toUpperCase()
+    : DEFAULT_BRAND_SURFACE;
 
   const sortedHolidays = [...holidays].sort((a, b) => a.date.localeCompare(b.date));
 
@@ -159,6 +186,53 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
     if (!holDate || !holName.trim()) return;
     onAddHoliday(holDate, holName.trim());
     setHolName('');
+  };
+
+  const handleLogoFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLogoProcessing(true);
+    setLogoError(null);
+    try {
+      const result = await analyzeCompanyLogoFile(file);
+      onUpdatePolicy({
+        companyLogoDataUrl: result.logoDataUrl,
+        logoExtractedColors: result.extractedColors,
+        brandPrimaryColor: result.primaryColor,
+        brandSurfaceColor: result.surfaceColor,
+      });
+    } catch (err) {
+      setLogoError(err instanceof Error ? err.message : 'Could not load logo image.');
+    } finally {
+      setLogoProcessing(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleApplyLogoSwatch = (rawHex: string) => {
+    if (swatchTarget === 'primary') {
+      onUpdatePolicy({ brandPrimaryColor: normalizeAccessiblePrimary(rawHex) });
+    } else {
+      onUpdatePolicy({ brandSurfaceColor: deriveDarkSurfaceFromColor(rawHex) });
+    }
+  };
+
+  const handleAutoMatchFromLogo = () => {
+    const colors = policy.logoExtractedColors;
+    if (!colors || colors.length === 0) return;
+    const nextPrimary = normalizeAccessiblePrimary(colors[0]);
+    const nextSurface = deriveDarkSurfaceFromColor(colors[1] || colors[0]);
+    onUpdatePolicy({
+      brandPrimaryColor: nextPrimary,
+      brandSurfaceColor: nextSurface,
+    });
+  };
+
+  const handleResetDefaultTheme = () => {
+    onUpdatePolicy({
+      brandPrimaryColor: DEFAULT_BRAND_PRIMARY,
+      brandSurfaceColor: DEFAULT_BRAND_SURFACE,
+    });
   };
 
   return (
@@ -475,6 +549,251 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* 2.5. Company Logo & Automatic Color Theme */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Company Logo &amp; Auto Color Theme
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Upload your company logo to automatically pick brand colors and theme the entire app &amp; PDF slips
+            </p>
+          </div>
+          <Palette className="hidden h-5 w-5 shrink-0 text-teal-700 sm:block" />
+        </div>
+
+        {/* Logo Upload + Live Brand Preview */}
+        <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:items-center">
+          <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-xs">
+            {policy.companyLogoDataUrl ? (
+              <img
+                src={policy.companyLogoDataUrl}
+                alt={policy.companyName || 'Company Logo'}
+                className="max-h-full max-w-full object-contain"
+              />
+            ) : (
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-900 font-display text-xl font-bold text-white">
+                {(policy.companyName || 'T').trim().charAt(0).toUpperCase() || 'T'}
+              </div>
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-2.5">
+            <div>
+              <p className="text-sm font-semibold text-slate-900 truncate">
+                {policy.companyName?.trim() || 'TMS Ultimate'}
+              </p>
+              <p className="text-xs text-slate-500">
+                {policy.companyLogoDataUrl
+                  ? 'Logo active in sidebar, header, and PDF attendance/salary slips'
+                  : 'PNG, JPG, WebP, or SVG · Colors are detected automatically on upload'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => logoFileRef.current?.click()}
+                disabled={logoProcessing}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                <ImagePlus className="h-4 w-4 shrink-0" />
+                <span>
+                  {logoProcessing
+                    ? 'Picking Colors...'
+                    : policy.companyLogoDataUrl
+                      ? 'Change Logo & Auto-Theme'
+                      : 'Upload Logo & Pick Colors'}
+                </span>
+              </button>
+              <input
+                ref={logoFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                onChange={handleLogoFileSelected}
+                className="hidden"
+              />
+
+              {policy.companyLogoDataUrl && (
+                <>
+                  {policy.logoExtractedColors && policy.logoExtractedColors.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleAutoMatchFromLogo}
+                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-teal-700" />
+                      <span>Auto-Match Logo</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdatePolicy({
+                        companyLogoDataUrl: undefined,
+                        logoExtractedColors: undefined,
+                      })
+                    }
+                    className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-rose-700 hover:bg-rose-50 whitespace-nowrap cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Remove Logo</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {logoError && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            {logoError}
+          </div>
+        )}
+
+        {/* Extracted Colors from Uploaded Logo */}
+        {policy.logoExtractedColors && policy.logoExtractedColors.length > 0 && (
+          <div className="space-y-2.5 border-t border-slate-100 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-700">
+                Colors Picked from Your Logo (Tap any color to apply)
+              </p>
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setSwatchTarget('primary')}
+                  className={`rounded-lg px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                    swatchTarget === 'primary'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Apply to Accent
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSwatchTarget('surface')}
+                  className={`rounded-lg px-2.5 py-1 font-medium transition-colors cursor-pointer ${
+                    swatchTarget === 'surface'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Apply to Dark Header
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {policy.logoExtractedColors.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => handleApplyLogoSwatch(hex)}
+                  title={`Apply ${hex} to ${swatchTarget === 'primary' ? 'Primary Accent' : 'Dark Header'}`}
+                  className="group flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-700 hover:border-slate-400 hover:bg-slate-50 cursor-pointer"
+                >
+                  <span
+                    className="h-5 w-5 rounded-md border border-black/10 shrink-0"
+                    style={{ backgroundColor: hex }}
+                  />
+                  <span>{hex}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Manual Color Pickers & Curated Presets */}
+        <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-5">
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5 cursor-pointer hover:bg-slate-50">
+              <div className="min-w-0">
+                <span className="block text-xs font-medium text-slate-700">Primary Accent</span>
+                <span className="font-mono text-xs text-slate-500">{activePrimary}</span>
+              </div>
+              <input
+                type="color"
+                aria-label="Primary accent color"
+                value={activePrimary}
+                onChange={(e) =>
+                  onUpdatePolicy({ brandPrimaryColor: e.target.value.toUpperCase() })
+                }
+                className="h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-white p-0.5"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5 cursor-pointer hover:bg-slate-50">
+              <div className="min-w-0">
+                <span className="block text-xs font-medium text-slate-700">Dark Header</span>
+                <span className="font-mono text-xs text-slate-500">{activeSurface}</span>
+              </div>
+              <input
+                type="color"
+                aria-label="Dark header and sidebar color"
+                value={activeSurface}
+                onChange={(e) =>
+                  onUpdatePolicy({ brandSurfaceColor: e.target.value.toUpperCase() })
+                }
+                className="h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-slate-200 bg-white p-0.5"
+              />
+            </label>
+          </div>
+
+          <div className="space-y-2 lg:col-span-7">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-600">Quick Color Patterns</span>
+              <button
+                type="button"
+                onClick={handleResetDefaultTheme}
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset Default</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {BRAND_THEME_PRESETS.map((preset) => {
+                const isSelected =
+                  activePrimary === preset.primary.toUpperCase() &&
+                  activeSurface === preset.surface.toUpperCase();
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdatePolicy({
+                        brandPrimaryColor: preset.primary,
+                        brandSurfaceColor: preset.surface,
+                      })
+                    }
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs font-medium transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-teal-600 bg-teal-50 text-teal-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="h-4 w-4 shrink-0 rounded-md border border-black/10"
+                        style={{ backgroundColor: preset.primary }}
+                      />
+                      <span
+                        className="h-4 w-4 shrink-0 rounded-md border border-black/10"
+                        style={{ backgroundColor: preset.surface }}
+                      />
+                      <span className="truncate">{preset.name}</span>
+                    </span>
+                    {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-teal-700" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* 3. Payroll Policy, Offline JSON Storage & Android PWA Install */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">

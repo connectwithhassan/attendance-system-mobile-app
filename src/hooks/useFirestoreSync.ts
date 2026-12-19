@@ -141,6 +141,12 @@ function sanitizeWorkspacePayload(
     selectedMonth: safeMonth,
     updatedAt: serverTimestamp(),
   };
+  if (typeof policy.brandPrimaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(policy.brandPrimaryColor.trim())) {
+    payload.brandPrimaryColor = policy.brandPrimaryColor.trim().toUpperCase();
+  }
+  if (typeof policy.brandSurfaceColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(policy.brandSurfaceColor.trim())) {
+    payload.brandSurfaceColor = policy.brandSurfaceColor.trim().toUpperCase();
+  }
   if (lastSyncAt && lastSyncAt.trim()) {
     payload.lastSyncAt = lastSyncAt.trim().slice(0, 40);
   }
@@ -476,6 +482,16 @@ export function useFirestoreSync({
                 : prev.policy.strictOfficeWindow,
             deviceIp: typeof d.deviceIp === 'string' ? d.deviceIp : prev.policy.deviceIp,
             devicePort: typeof d.devicePort === 'number' ? d.devicePort : prev.policy.devicePort,
+            brandPrimaryColor:
+              typeof d.brandPrimaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(d.brandPrimaryColor)
+                ? d.brandPrimaryColor
+                : prev.policy.brandPrimaryColor,
+            brandSurfaceColor:
+              typeof d.brandSurfaceColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(d.brandSurfaceColor)
+                ? d.brandSurfaceColor
+                : prev.policy.brandSurfaceColor,
+            companyLogoDataUrl: prev.policy.companyLogoDataUrl,
+            logoExtractedColors: prev.policy.logoExtractedColors,
           },
           lastSyncAt: typeof d.lastSyncAt === 'string' ? d.lastSyncAt : prev.lastSyncAt,
         }));
