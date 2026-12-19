@@ -39,6 +39,8 @@ import { DeviceAndSetupView } from './components/DeviceAndSetupView';
 import { DayAdjustmentSheet } from './components/DayAdjustmentSheet';
 import { EmployeeEditorSheet } from './components/EmployeeEditorSheet';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { UpdateBanner } from './components/UpdateBanner';
+import { useAppUpdater } from './hooks/useAppUpdater';
 
 type NavTab = 'overview' | 'attendance' | 'employees' | 'payroll' | 'sync';
 
@@ -71,6 +73,7 @@ export default function App() {
   }>({ open: false, employee: null });
   const [toast, setToast] = useState<string | null>(null);
   const [exportRetry, setExportRetry] = useState<ExportRetryState | null>(null);
+  const updater = useAppUpdater();
 
   useEffect(() => {
     saveStore(store);
@@ -447,6 +450,14 @@ export default function App() {
             </div>
           </header>
 
+          {updater.updateInfo?.hasUpdate && !updater.bannerDismissed && (
+            <UpdateBanner
+              currentVersion={updater.currentVersion}
+              updateInfo={updater.updateInfo}
+              onDismiss={updater.dismissBanner}
+            />
+          )}
+
           {/* Scrollable Content Viewport */}
           <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-5 pb-24 sm:px-6 lg:px-8 lg:py-7">
             {activeTab === 'overview' && (
@@ -497,6 +508,7 @@ export default function App() {
                 holidays={store.holidays}
                 policy={store.policy}
                 month={store.selectedMonth}
+                updater={updater}
                 onUpdatePolicy={handleUpdatePolicy}
                 onImportPunches={handleImportPunches}
                 onAddManualPunch={handleAddManualPunch}

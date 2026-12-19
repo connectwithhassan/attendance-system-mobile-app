@@ -4,11 +4,13 @@ import {
   Clock,
   Download,
   RefreshCw,
+  Smartphone,
   Trash2,
   Upload,
   Wifi,
 } from 'lucide-react';
 import type { EmployeeProfile, OfficialHoliday, PayrollPolicy, RawPunch } from '../types';
+import type { AppUpdateInfo, UpdateCheckStatus } from '../hooks/useAppUpdater';
 import { parseAttendanceImportFile } from '../engine/payrollEngine';
 import { PWAInstallButton } from './PWAControls';
 
@@ -17,6 +19,16 @@ interface DeviceAndSetupViewProps {
   holidays: OfficialHoliday[];
   policy: PayrollPolicy;
   month: string;
+  updater: {
+    currentVersion: string;
+    currentBuild: number;
+    repo: string;
+    setRepo: (next: string) => void;
+    status: UpdateCheckStatus;
+    updateInfo: AppUpdateInfo | null;
+    error: string | null;
+    checkForUpdate: (explicitRepo?: string) => Promise<void>;
+  };
   onUpdatePolicy: (patch: Partial<PayrollPolicy>) => void;
   onImportPunches: (punches: RawPunch[], detectedUserIds: number[], label: string) => void;
   onAddManualPunch: (userId: number, date: string, time: string) => void;
@@ -34,6 +46,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
   holidays,
   policy,
   month,
+  updater,
   onUpdatePolicy,
   onImportPunches,
   onAddManualPunch,
@@ -468,6 +481,81 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
             <span>Reset Sample Month Data</span>
           </button>
         </div>
+      </section>
+
+      {/* 4. Android APK Auto-Update (GitHub Releases) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Android APK &amp; Auto-Update
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Installed v{updater.currentVersion}
+              {updater.currentBuild > 0 ? ` · Build #${updater.currentBuild}` : ''} · Automatically checks GitHub Releases on launch
+            </p>
+          </div>
+          <Smartphone className="hidden h-5 w-5 text-teal-700 sm:block" />
+        </div>
+
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+          <div className="flex-1">
+            <label htmlFor="gh-repo" className="mb-1 block text-xs font-medium text-slate-600">
+              GitHub Repository (owner/repo)
+            </label>
+            <input
+              id="gh-repo"
+              type="text"
+              value={updater.repo}
+              onChange={(e) => updater.setRepo(e.target.value)}
+              placeholder="e.g., hassanabbas/tms-ultimate"
+              className="h-11 w-full rounded-xl border border-slate-200 px-3 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void updater.checkForUpdate()}
+            disabled={updater.status === 'checking'}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${updater.status === 'checking' ? 'animate-spin' : ''}`}
+            />
+            <span>{updater.status === 'checking' ? 'Checking...' : 'Check for Update'}</span>
+          </button>
+
+          {updater.updateInfo && (
+            <a
+              href={updater.updateInfo.apkUrl}
+              download
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap"
+            >
+              <Download className="h-4 w-4" />
+              <span>Download APK v{updater.updateInfo.latestVersion}</span>
+            </a>
+          )}
+        </div>
+
+        {updater.status === 'available' && updater.updateInfo && (
+          <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs text-teal-900">
+            New Android APK <strong>v{updater.updateInfo.latestVersion}</strong> is ready on GitHub Releases. Tap Download APK to install over your existing app without losing local payroll data.
+          </div>
+        )}
+
+        {updater.status === 'up-to-date' && updater.updateInfo && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+            Up to date · Running latest release v{updater.updateInfo.latestVersion}.
+          </div>
+        )}
+
+        {updater.status === 'error' && updater.error && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            {updater.error}
+          </div>
+        )}
       </section>
     </div>
   );
