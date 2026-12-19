@@ -197,15 +197,6 @@ jobs:
             fs.writeFileSync("release-out/latest.json", JSON.stringify(payload, null, 2));
           '
 
-      - name: Upload APK Workflow Artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: TMS-Ultimate-APK-${{ steps.version.outputs.tag }}
-          path: |
-            release-out/*.apk
-            release-out/latest.json
-          retention-days: 30
-
       - name: Publish GitHub Release for Auto-Updates
         uses: softprops/action-gh-release@v3
         with:
