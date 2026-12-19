@@ -5,8 +5,15 @@ const config: CapacitorConfig = {
   appName: 'TMS Ultimate',
   webDir: 'dist',
   server: {
+    hostname: 'ais-pre-lneducaonrx5nsggvul2j6-67786860951.asia-east1.run.app',
     androidScheme: 'https',
     cleartext: true,
+    allowNavigation: [
+      'silicon-impact-l3t6m.firebaseapp.com',
+      'accounts.google.com',
+      '*.google.com',
+      '*.googleusercontent.com',
+    ],
   },
   android: {
     allowMixedContent: true,

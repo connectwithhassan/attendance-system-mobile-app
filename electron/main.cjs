@@ -1,12 +1,15 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
-const http = require('http');
+const { app, BrowserWindow, ipcMain, net, session, shell } = require('electron');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { syncZKTecoDeviceNode } = require('./zkteco.cjs');
+
+// Serve bundled dist/ under our Firebase-authorized HTTPS origin so Google Sign-In works natively
+const APP_HOST = 'ais-pre-lneducaonrx5nsggvul2j6-67786860951.asia-east1.run.app';
+const APP_ORIGIN = `https://${APP_HOST}`;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -24,7 +27,6 @@ const MIME_TYPES = {
   '.webmanifest': 'application/manifest+json',
 };
 
-let staticServer = null;
 let mainWindow = null;
 
 function isAllowedUpdateUrl(rawUrl) {
@@ -117,48 +119,42 @@ function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) 
   });
 }
 
-function startStaticDistServer(distDir) {
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      const reqUrl = (req.url || '/').split('?')[0];
-      let relPath = decodeURIComponent(reqUrl);
-      if (relPath === '/' || relPath === '') relPath = '/index.html';
+function registerLocalHttpsAppHost(distDir) {
+  session.defaultSession.protocol.handle('https', (request) => {
+    let parsed;
+    try {
+      parsed = new URL(request.url);
+    } catch {
+      return net.fetch(request, { bypassCustomProtocolHandlers: true });
+    }
 
-      const normalized = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
-      let filePath = path.join(distDir, normalized);
+    // Only intercept our virtual app host; forward all real HTTPS traffic (Firebase, Google Auth, GitHub) untouched
+    if (parsed.hostname.toLowerCase() !== APP_HOST) {
+      return net.fetch(request, { bypassCustomProtocolHandlers: true });
+    }
 
-      if (!filePath.startsWith(distDir)) {
-        res.writeHead(403);
-        res.end('Forbidden');
-        return;
-      }
+    let relPath = decodeURIComponent(parsed.pathname || '/');
+    if (relPath === '/' || relPath === '') relPath = '/index.html';
 
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(distDir, 'index.html');
-      }
+    const normalized = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+    let filePath = path.join(distDir, normalized);
 
-      const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, {
+    if (!filePath.startsWith(distDir)) {
+      return new Response('Forbidden', { status: 403 });
+    }
+
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      filePath = path.join(distDir, 'index.html');
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    const body = fs.readFileSync(filePath);
+    return new Response(body, {
+      status: 200,
+      headers: {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
         'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
-      });
-      fs.createReadStream(filePath).pipe(res);
-    });
-
-    server.on('error', (err) => {
-      if (err.code === 'EADDRINUSE') {
-        server.listen(0, '127.0.0.1', () => {
-          const addr = server.address();
-          resolve({ server, port: addr.port });
-        });
-      } else {
-        reject(err);
-      }
-    });
-
-    server.listen(18745, '127.0.0.1', () => {
-      const addr = server.address();
-      resolve({ server, port: addr.port });
+      },
     });
   });
 }
@@ -171,7 +167,10 @@ function isAuthPopupUrl(rawUrl) {
       host === 'accounts.google.com' ||
       host.endsWith('.firebaseapp.com') ||
       host.endsWith('.google.com') ||
+      host === 'google.com' ||
       host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.gstatic.com') ||
+      host === APP_HOST ||
       host === 'localhost' ||
       host === '127.0.0.1'
     );
@@ -184,8 +183,7 @@ async function createMainWindow() {
   const distDir = path.join(__dirname, '..', 'dist');
   const iconPath = path.join(__dirname, '..', 'public', 'pwa-512x512.png');
 
-  const { server, port } = await startStaticDistServer(distDir);
-  staticServer = server;
+  registerLocalHttpsAppHost(distDir);
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -235,7 +233,7 @@ async function createMainWindow() {
     childWin.webContents.setUserAgent(cleanUa);
   });
 
-  await mainWindow.loadURL(`http://localhost:${port}`);
+  await mainWindow.loadURL(`${APP_ORIGIN}/`);
 }
 
 // IPC: Direct LAN TCP/UDP ZKTeco biometric sync
@@ -272,7 +270,6 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
     throw new Error('Downloaded update file is incomplete or invalid. Please retry.');
   }
 
-  // electron-builder sets PORTABLE_EXECUTABLE_FILE to the exact path of the user's running .exe
   const currentExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
   if (process.platform === 'win32' && currentExe.toLowerCase().endsWith('.exe')) {
     const batPath = path.join(tempDir, `tms-self-update-${Date.now()}.cmd`);
@@ -308,7 +305,6 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
     };
   }
 
-  // Fallback for non-portable execution: launch downloaded EXE directly
   await shell.openPath(downloadedExe);
   return {
     ok: true,
@@ -378,10 +374,6 @@ if (!gotLock) {
   app.whenReady().then(createMainWindow);
 
   app.on('window-all-closed', () => {
-    if (staticServer) {
-      staticServer.close();
-      staticServer = null;
-    }
     if (process.platform !== 'darwin') {
       app.quit();
     }
