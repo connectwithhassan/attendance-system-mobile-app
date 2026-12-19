@@ -1,0 +1,6 @@
+{
+  "name": "TMS Ultimate",
+  "description": "Mobile-first biometric attendance and payroll automation system with ZKTeco sync, 70/30 salary engine, and Excel/PDF reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

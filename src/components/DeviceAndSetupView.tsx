@@ -1,0 +1,474 @@
+import React, { useRef, useState } from 'react';
+import {
+  CalendarPlus,
+  Clock,
+  Download,
+  RefreshCw,
+  Trash2,
+  Upload,
+  Wifi,
+} from 'lucide-react';
+import type { EmployeeProfile, OfficialHoliday, PayrollPolicy, RawPunch } from '../types';
+import { parseAttendanceImportFile } from '../engine/payrollEngine';
+import { PWAInstallButton } from './PWAControls';
+
+interface DeviceAndSetupViewProps {
+  employees: EmployeeProfile[];
+  holidays: OfficialHoliday[];
+  policy: PayrollPolicy;
+  month: string;
+  onUpdatePolicy: (patch: Partial<PayrollPolicy>) => void;
+  onImportPunches: (punches: RawPunch[], detectedUserIds: number[], label: string) => void;
+  onAddManualPunch: (userId: number, date: string, time: string) => void;
+  onAddHoliday: (date: string, name: string) => void;
+  onDeleteHoliday: (id: string) => void;
+  onExportSettingsJson: () => void;
+  onExportHolidaysJson: () => void;
+  onImportSettingsJson: (jsonText: string) => void;
+  onImportHolidaysJson: (jsonText: string) => void;
+  onReloadSampleData: () => void;
+}
+
+export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
+  employees,
+  holidays,
+  policy,
+  month,
+  onUpdatePolicy,
+  onImportPunches,
+  onAddManualPunch,
+  onAddHoliday,
+  onDeleteHoliday,
+  onExportSettingsJson,
+  onExportHolidaysJson,
+  onImportSettingsJson,
+  onImportHolidaysJson,
+  onReloadSampleData,
+}) => {
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Manual quick punch form
+  const [punchUserId, setPunchUserId] = useState<string>(
+    String(employees[0]?.userId ?? 1)
+  );
+  const [punchDate, setPunchDate] = useState<string>(`${month}-01`);
+  const [punchTime, setPunchTime] = useState<string>('09:00');
+
+  // Holiday form
+  const [holDate, setHolDate] = useState<string>(`${month}-14`);
+  const [holName, setHolName] = useState<string>('');
+
+  const punchFileRef = useRef<HTMLInputElement>(null);
+  const settingsFileRef = useRef<HTMLInputElement>(null);
+  const holidaysFileRef = useRef<HTMLInputElement>(null);
+
+  const sortedHolidays = [...holidays].sort((a, b) => a.date.localeCompare(b.date));
+
+  const handleTestZkConnect = async () => {
+    setSyncing(true);
+    setSyncMessage(null);
+    try {
+      const res = await fetch('/api/zk/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ip: policy.deviceIp,
+          port: policy.devicePort,
+        }),
+      });
+      const data = await res.json();
+      setSyncMessage({
+        ok: Boolean(data.ok),
+        text: data.message || 'Device check completed.',
+      });
+    } catch {
+      setSyncMessage({
+        ok: false,
+        text: 'Offline or server unreachable. You can still import attlog.dat / CSV files offline on Android.',
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handlePunchFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const parsed = parseAttendanceImportFile(text, 'import');
+    if (parsed.punches.length === 0) {
+      setSyncMessage({
+        ok: false,
+        text: `No valid ZKTeco or CSV punches found in "${file.name}". Expected tab-separated attlog.dat or "UserID,YYYY-MM-DD HH:MM" CSV.`,
+      });
+    } else {
+      onImportPunches(parsed.punches, parsed.detectedUserIds, file.name);
+      setSyncMessage({
+        ok: true,
+        text: `Imported ${parsed.punches.length} biometric punches across ${parsed.detectedUserIds.length} User IDs from "${file.name}".`,
+      });
+    }
+    e.target.value = '';
+  };
+
+  const handleQuickPunchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const uid = Number(punchUserId);
+    if (!Number.isFinite(uid) || uid <= 0 || !punchDate || !punchTime) return;
+    onAddManualPunch(uid, punchDate, punchTime);
+  };
+
+  const handleHolidaySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!holDate || !holName.trim()) return;
+    onAddHoliday(holDate, holName.trim());
+    setHolName('');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* 1. ZKTeco Biometric Device Sync & USB Import */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                ZKTeco Biometric Sync
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Connect over LAN TCP/IP (Port 4370) or import ZKTeco USB attlog.dat / CSV offline
+              </p>
+            </div>
+            <Wifi className="h-5 w-5 shrink-0 text-teal-700" />
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div className="col-span-2">
+              <label htmlFor="zk-ip" className="mb-1 block text-xs font-medium text-slate-600">
+                Device IP Address
+              </label>
+              <input
+                id="zk-ip"
+                type="text"
+                value={policy.deviceIp}
+                onChange={(e) => onUpdatePolicy({ deviceIp: e.target.value })}
+                placeholder="192.168.1.201"
+                className="h-11 w-full rounded-xl border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="zk-port" className="mb-1 block text-xs font-medium text-slate-600">
+                TCP Port
+              </label>
+              <input
+                id="zk-port"
+                type="number"
+                value={policy.devicePort}
+                onChange={(e) =>
+                  onUpdatePolicy({ devicePort: Number(e.target.value) || 4370 })
+                }
+                className="h-11 w-full rounded-xl border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleTestZkConnect}
+              disabled={syncing}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{syncing ? 'Connecting...' : 'Sync Device'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => punchFileRef.current?.click()}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
+            >
+              <Upload className="h-4 w-4 text-teal-700" />
+              <span>Import attlog.dat / CSV</span>
+            </button>
+            <input
+              ref={punchFileRef}
+              type="file"
+              accept=".dat,.txt,.csv,.json"
+              onChange={handlePunchFileSelected}
+              className="hidden"
+            />
+          </div>
+
+          {syncMessage && (
+            <div
+              className={`rounded-xl border p-3 text-xs leading-relaxed ${
+                syncMessage.ok
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-amber-200 bg-amber-50 text-amber-900'
+              }`}
+            >
+              {syncMessage.text}
+            </div>
+          )}
+
+          {/* Manual Quick Punch Entry */}
+          <form
+            onSubmit={handleQuickPunchSubmit}
+            className="space-y-3 border-t border-slate-100 pt-4"
+          >
+            <p className="text-xs font-semibold text-slate-700">Quick Manual Punch Entry</p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <select
+                aria-label="Select employee for punch"
+                value={punchUserId}
+                onChange={(e) => setPunchUserId(e.target.value)}
+                className="h-11 rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+              >
+                {[...employees]
+                  .sort((a, b) => a.userId - b.userId)
+                  .map((emp) => (
+                    <option key={emp.userId} value={String(emp.userId)}>
+                      #{emp.userId} {emp.name}
+                    </option>
+                  ))}
+              </select>
+              <input
+                type="date"
+                aria-label="Punch date"
+                value={punchDate}
+                onChange={(e) => setPunchDate(e.target.value)}
+                className="h-11 rounded-xl border border-slate-200 px-2.5 font-mono text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+              />
+              <input
+                type="time"
+                aria-label="Punch time"
+                value={punchTime}
+                onChange={(e) => setPunchTime(e.target.value)}
+                className="h-11 rounded-xl border border-slate-200 px-2.5 font-mono text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-teal-700 px-4 text-xs font-medium text-white hover:bg-teal-800 cursor-pointer"
+            >
+              <Clock className="h-3.5 w-3.5" />
+              <span>Record Punch</span>
+            </button>
+          </form>
+        </section>
+
+        {/* 2. Official Holiday Manager (holidays.json) */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Official Holiday Manager
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Full-year official holidays credited with full shift hours (holidays.json)
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onExportHolidaysJson}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => holidaysFileRef.current?.click()}
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Import</span>
+              </button>
+              <input
+                ref={holidaysFileRef}
+                type="file"
+                accept=".json"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) onImportHolidaysJson(await f.text());
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </div>
+          </div>
+
+          <form onSubmit={handleHolidaySubmit} className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+            <input
+              type="date"
+              aria-label="Holiday date"
+              value={holDate}
+              onChange={(e) => setHolDate(e.target.value)}
+              className="h-11 rounded-xl border border-slate-200 px-3 font-mono text-xs text-slate-900 sm:col-span-4 focus:border-teal-600 focus:outline-none"
+              required
+            />
+            <input
+              type="text"
+              aria-label="Holiday name"
+              value={holName}
+              onChange={(e) => setHolName(e.target.value)}
+              placeholder="e.g., Eid-ul-Fitr, Independence Day"
+              className="h-11 rounded-xl border border-slate-200 px-3 text-sm text-slate-900 sm:col-span-5 focus:border-teal-600 focus:outline-none"
+              required
+            />
+            <button
+              type="submit"
+              className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800 sm:col-span-3 cursor-pointer"
+            >
+              <CalendarPlus className="h-4 w-4" />
+              <span>Add</span>
+            </button>
+          </form>
+
+          <div className="max-h-60 divide-y divide-slate-100 overflow-y-auto">
+            {sortedHolidays.length === 0 ? (
+              <p className="py-6 text-center text-xs text-slate-500">
+                No official holidays configured yet.
+              </p>
+            ) : (
+              sortedHolidays.map((h) => (
+                <div
+                  key={h.id}
+                  className="flex min-h-[48px] items-center justify-between gap-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-slate-900">{h.name}</p>
+                    <p className="font-mono text-xs text-slate-500">{h.date}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteHoliday(h.id)}
+                    aria-label={`Remove ${h.name}`}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* 3. Payroll Policy, Offline JSON Storage & Android PWA Install */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Payroll Policy &amp; Local Database
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Offline JSON storage (user_settings.json) · Break deduction rule for 8-hour shifts
+            </p>
+          </div>
+          <PWAInstallButton />
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label htmlFor="pol-company" className="mb-1 block text-xs font-medium text-slate-600">
+              Company Name (Reports Header)
+            </label>
+            <input
+              id="pol-company"
+              type="text"
+              value={policy.companyName}
+              onChange={(e) => onUpdatePolicy({ companyName: e.target.value })}
+              className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label htmlFor="pol-currency" className="mb-1 block text-xs font-medium text-slate-600">
+              Currency Code
+            </label>
+            <input
+              id="pol-currency"
+              type="text"
+              value={policy.currencySymbol}
+              onChange={(e) =>
+                onUpdatePolicy({ currencySymbol: e.target.value.toUpperCase().slice(0, 6) })
+              }
+              className="h-11 w-full rounded-xl border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label htmlFor="pol-break" className="mb-1 block text-xs font-medium text-slate-600">
+              8h Shift Break Deduction (hrs)
+            </label>
+            <input
+              id="pol-break"
+              type="number"
+              step="0.25"
+              min={0}
+              max={3}
+              value={policy.breakDeductionHours}
+              onChange={(e) =>
+                onUpdatePolicy({ breakDeductionHours: Math.max(0, Number(e.target.value) || 0) })
+              }
+              className="h-11 w-full rounded-xl border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+            />
+          </div>
+          <div className="flex items-end">
+            <label className="flex h-11 w-full items-center justify-between rounded-xl border border-slate-200 px-3.5 text-sm text-slate-800 cursor-pointer">
+              <span>Apply Break Deduction</span>
+              <input
+                type="checkbox"
+                checked={policy.breakDeductionEnabled}
+                onChange={(e) => onUpdatePolicy({ breakDeductionEnabled: e.target.checked })}
+                className="h-4 w-4 accent-teal-700"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-slate-100 pt-4">
+          <button
+            type="button"
+            onClick={onExportSettingsJson}
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
+          >
+            <Download className="h-4 w-4 text-teal-700" />
+            <span>Backup user_settings.json</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => settingsFileRef.current?.click()}
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
+          >
+            <Upload className="h-4 w-4 text-slate-600" />
+            <span>Restore user_settings.json</span>
+          </button>
+          <input
+            ref={settingsFileRef}
+            type="file"
+            accept=".json"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (f) onImportSettingsJson(await f.text());
+              e.target.value = '';
+            }}
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            onClick={onReloadSampleData}
+            className="ml-auto inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 px-4 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Reset Sample Month Data</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+};
