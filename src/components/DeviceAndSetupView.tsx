@@ -2,7 +2,11 @@ import React, { useRef, useState } from 'react';
 import {
   CalendarPlus,
   Clock,
+  Cloud,
+  CloudOff,
   Download,
+  LogOut,
+  Monitor,
   RefreshCw,
   Smartphone,
   Trash2,
@@ -11,9 +15,11 @@ import {
 } from 'lucide-react';
 import type { EmployeeProfile, OfficialHoliday, PayrollPolicy, RawPunch } from '../types';
 import type { AppUpdateInfo, UpdateCheckStatus } from '../hooks/useAppUpdater';
+import type { CloudSyncController } from '../hooks/useFirestoreSync';
 import { parseAttendanceImportFile } from '../engine/payrollEngine';
 import {
   isRunningInsideAndroidApk,
+  isRunningInsideWindowsExe,
   syncZKTecoDevice,
   type ZkDevicePunch,
   type ZkDeviceUser,
@@ -25,9 +31,11 @@ interface DeviceAndSetupViewProps {
   holidays: OfficialHoliday[];
   policy: PayrollPolicy;
   month: string;
+  cloudSync: CloudSyncController;
   updater: {
     currentVersion: string;
     currentBuild: number;
+    isWindows: boolean;
     repo: string;
     setRepo: (next: string) => void;
     status: UpdateCheckStatus;
@@ -53,6 +61,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
   holidays,
   policy,
   month,
+  cloudSync,
   updater,
   onUpdatePolicy,
   onDeviceSyncSuccess,
@@ -69,6 +78,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const isNativeAndroid = isRunningInsideAndroidApk();
+  const isWindowsDesktop = isRunningInsideWindowsExe();
 
   // Manual quick punch form
   const [punchUserId, setPunchUserId] = useState<string>(
@@ -148,6 +158,85 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* 0. PC <-> Phone Real-Time Cloud Sync (Firebase Firestore) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              PC &amp; Phone Live Cloud Sync
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {cloudSync.user
+                ? `${cloudSync.user.email || 'Signed in'} · ${
+                    cloudSync.status === 'syncing'
+                      ? 'Syncing changes...'
+                      : cloudSync.status === 'connecting'
+                        ? 'Connecting to cloud...'
+                        : cloudSync.status === 'error'
+                          ? 'Sync attention needed'
+                          : 'Synced across PC & Android'
+                  }`
+                : 'Sign in with the same Google account on Windows (.exe) and Android (.apk) to sync all employees, punches, adjustments, and holidays automatically.'}
+            </p>
+          </div>
+          {cloudSync.user ? (
+            <Cloud className="hidden h-5 w-5 shrink-0 text-teal-700 sm:block" />
+          ) : (
+            <CloudOff className="hidden h-5 w-5 shrink-0 text-slate-400 sm:block" />
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {!cloudSync.user ? (
+            <button
+              type="button"
+              onClick={() => void cloudSync.signInWithGoogle()}
+              disabled={cloudSync.status === 'connecting'}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+            >
+              <Cloud className="h-4 w-4 shrink-0" />
+              <span>
+                {cloudSync.status === 'connecting'
+                  ? 'Signing in...'
+                  : 'Sign in with Google to Sync'}
+              </span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => void cloudSync.pushLocalToCloud()}
+                disabled={cloudSync.status === 'syncing'}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 shrink-0 ${
+                    cloudSync.status === 'syncing' ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>
+                  {cloudSync.status === 'syncing' ? 'Syncing...' : 'Sync Local Data Now'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void cloudSync.signOutUser()}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span>Sign Out</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {cloudSync.error && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            {cloudSync.error}
+          </div>
+        )}
+      </section>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* 1. ZKTeco Biometric Device Sync & USB Import */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
@@ -157,9 +246,11 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
                 ZKTeco Biometric Sync
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                {isNativeAndroid
-                  ? 'Direct Android Wi-Fi socket (TCP/UDP Port 4370) · Or import USB attlog.dat / CSV'
-                  : 'Connect over LAN TCP/UDP (Port 4370) or import ZKTeco USB attlog.dat / CSV'}
+                {isWindowsDesktop
+                  ? 'Direct Windows PC LAN socket (TCP/UDP Port 4370) · Syncs to your phone via cloud'
+                  : isNativeAndroid
+                    ? 'Direct Android Wi-Fi socket (TCP/UDP Port 4370) · Or import USB attlog.dat / CSV'
+                    : 'Connect over LAN TCP/UDP (Port 4370) or import ZKTeco USB attlog.dat / CSV'}
               </p>
             </div>
             <Wifi className="h-5 w-5 shrink-0 text-teal-700" />
@@ -492,19 +583,24 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
         </div>
       </section>
 
-      {/* 4. Android APK Auto-Update (GitHub Releases) */}
+      {/* 4. Android APK & Windows EXE Auto-Update (GitHub Releases) */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
         <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">
-              Android APK &amp; Auto-Update
+              Windows EXE &amp; Android APK Auto-Update
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
               Installed v{updater.currentVersion}
-              {updater.currentBuild > 0 ? ` · Build #${updater.currentBuild}` : ''} · Automatically checks GitHub Releases on launch
+              {updater.currentBuild > 0 ? ` · Build #${updater.currentBuild}` : ''} ·{' '}
+              {isWindowsDesktop ? 'Windows Desktop' : isNativeAndroid ? 'Android App' : 'Web Preview'} · Checks GitHub Releases on launch
             </p>
           </div>
-          <Smartphone className="hidden h-5 w-5 text-teal-700 sm:block" />
+          {isWindowsDesktop ? (
+            <Monitor className="hidden h-5 w-5 text-teal-700 sm:block" />
+          ) : (
+            <Smartphone className="hidden h-5 w-5 text-teal-700 sm:block" />
+          )}
         </div>
 
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
@@ -517,7 +613,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
               type="text"
               value={updater.repo}
               onChange={(e) => updater.setRepo(e.target.value)}
-              placeholder="e.g., hassanabbas/tms-ultimate"
+              placeholder="e.g., connectwithhassan/attendance-system-mobile-app"
               className="h-11 w-full rounded-xl border border-slate-200 px-3 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
             />
           </div>
@@ -533,24 +629,49 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
             />
             <span>{updater.status === 'checking' ? 'Checking...' : 'Check for Update'}</span>
           </button>
+        </div>
 
-          {updater.updateInfo && (
+        {updater.updateInfo && (
+          <div className="flex flex-wrap items-center gap-2.5">
             <a
-              href={updater.updateInfo.apkUrl}
+              href={updater.updateInfo.exeUrl}
+              onClick={(e) => {
+                if (isWindowsDesktop && window.tmsDesktop && updater.updateInfo) {
+                  e.preventDefault();
+                  void window.tmsDesktop.openExternal(updater.updateInfo.exeUrl);
+                }
+              }}
               download
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap"
             >
-              <Download className="h-4 w-4" />
-              <span>Download APK v{updater.updateInfo.latestVersion}</span>
+              <Monitor className="h-4 w-4" />
+              <span>Download Windows EXE v{updater.updateInfo.latestVersion}</span>
             </a>
-          )}
-        </div>
+
+            <a
+              href={updater.updateInfo.apkUrl}
+              onClick={(e) => {
+                if (isWindowsDesktop && window.tmsDesktop && updater.updateInfo) {
+                  e.preventDefault();
+                  void window.tmsDesktop.openExternal(updater.updateInfo.apkUrl);
+                }
+              }}
+              download
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Download className="h-4 w-4 text-teal-700" />
+              <span>Download Android APK v{updater.updateInfo.latestVersion}</span>
+            </a>
+          </div>
+        )}
 
         {updater.status === 'available' && updater.updateInfo && (
           <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs text-teal-900">
-            New Android APK <strong>v{updater.updateInfo.latestVersion}</strong> is ready on GitHub Releases. Tap Download APK to install over your existing app without losing local payroll data.
+            New {updater.updateInfo.platformLabel} <strong>v{updater.updateInfo.latestVersion}</strong> is ready on GitHub Releases. Your local &amp; cloud-synced payroll data stays preserved.
           </div>
         )}
 

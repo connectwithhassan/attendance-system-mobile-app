@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { isRunningInsideWindowsExe } from './zktecoBridge';
 
 export interface SavedExportResult {
   filename: string;
@@ -6,6 +7,7 @@ export interface SavedExportResult {
   uri?: string;
   mimeType: string;
   isNative: boolean;
+  platform: 'windows' | 'android' | 'web';
 }
 
 interface FileExportNativePlugin {
@@ -50,7 +52,20 @@ export async function saveExportedFile(
   mimeType: string,
   base64Data: string
 ): Promise<SavedExportResult> {
-  // 1. Inside Android APK: save directly to real public Downloads/TMS_Ultimate folder!
+  // 1. Inside Windows Desktop EXE: save directly to Downloads\TMS_Ultimate\ with file-lock detection
+  if (isRunningInsideWindowsExe() && window.tmsDesktop) {
+    const res = await window.tmsDesktop.saveFile(filename, mimeType, base64Data);
+    return {
+      filename: res.filename || filename,
+      savedPath: res.savedPath || `Downloads\\TMS_Ultimate\\${filename}`,
+      uri: res.uri || res.savedPath,
+      mimeType,
+      isNative: true,
+      platform: 'windows',
+    };
+  }
+
+  // 2. Inside Android APK: save directly to real public Downloads/TMS_Ultimate folder!
   if (Capacitor.isNativePlatform()) {
     const res = await FileExportNative.saveFile({
       filename,
@@ -63,10 +78,11 @@ export async function saveExportedFile(
       uri: res.uri,
       mimeType,
       isNative: true,
+      platform: 'android',
     };
   }
 
-  // 2. Web browser: standard Blob download
+  // 3. Web browser: standard Blob download
   const blob = base64ToBlob(base64Data, mimeType);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -82,12 +98,19 @@ export async function saveExportedFile(
     savedPath: `Downloads/${filename}`,
     mimeType,
     isNative: false,
+    platform: 'web',
   };
 }
 
 export async function openSavedAndroidFile(uri: string, mimeType: string): Promise<void> {
-  if (!Capacitor.isNativePlatform() || !uri) return;
-  await FileExportNative.openFile({ uri, mimeType });
+  if (!uri) return;
+  if (isRunningInsideWindowsExe() && window.tmsDesktop) {
+    await window.tmsDesktop.openFile(uri);
+    return;
+  }
+  if (Capacitor.isNativePlatform()) {
+    await FileExportNative.openFile({ uri, mimeType });
+  }
 }
 
 export async function shareSavedAndroidFile(
@@ -95,6 +118,12 @@ export async function shareSavedAndroidFile(
   mimeType: string,
   title: string
 ): Promise<void> {
-  if (!Capacitor.isNativePlatform() || !uri) return;
-  await FileExportNative.shareFile({ uri, mimeType, title });
+  if (!uri) return;
+  if (isRunningInsideWindowsExe() && window.tmsDesktop) {
+    await window.tmsDesktop.showInFolder(uri);
+    return;
+  }
+  if (Capacitor.isNativePlatform()) {
+    await FileExportNative.shareFile({ uri, mimeType, title });
+  }
 }

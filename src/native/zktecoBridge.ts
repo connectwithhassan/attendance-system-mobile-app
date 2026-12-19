@@ -21,6 +21,32 @@ export interface ZkSyncResponse {
   message: string;
 }
 
+export interface TmsDesktopBridge {
+  isElectron: boolean;
+  platform: string;
+  syncDevice: (ip: string, port?: number) => Promise<ZkSyncResponse>;
+  saveFile: (
+    filename: string,
+    mimeType: string,
+    base64Data: string
+  ) => Promise<{
+    ok: boolean;
+    filename: string;
+    savedPath: string;
+    uri?: string;
+    mimeType: string;
+  }>;
+  openFile: (filePath: string) => Promise<void>;
+  showInFolder: (filePath: string) => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+}
+
+declare global {
+  interface Window {
+    tmsDesktop?: TmsDesktopBridge;
+  }
+}
+
 interface ZKTecoNativePlugin {
   syncDevice(options: {
     ip: string;
@@ -36,11 +62,30 @@ export function isRunningInsideAndroidApk(): boolean {
   return Capacitor.isNativePlatform();
 }
 
+export function isRunningInsideWindowsExe(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.tmsDesktop?.isElectron);
+}
+
 export async function syncZKTecoDevice(
   ip: string,
   port: number
 ): Promise<ZkSyncResponse> {
-  // 1. Inside Android APK: call native Java TCP/UDP socket plugin directly over office Wi-Fi!
+  // 1. Inside Windows Desktop EXE (Electron): native Node.js TCP/UDP LAN socket!
+  if (isRunningInsideWindowsExe() && window.tmsDesktop) {
+    try {
+      return await window.tmsDesktop.syncDevice(ip.trim(), port);
+    } catch (err) {
+      return {
+        ok: false,
+        message:
+          err instanceof Error
+            ? `Windows PC ZKTeco error: ${err.message}`
+            : 'Windows PC ZKTeco native sync failed.',
+      };
+    }
+  }
+
+  // 2. Inside Android APK: call native Java TCP/UDP socket plugin directly over office Wi-Fi!
   if (Capacitor.isNativePlatform()) {
     try {
       return await ZKTecoNative.syncDevice({
@@ -60,7 +105,7 @@ export async function syncZKTecoDevice(
     }
   }
 
-  // 2. Web browser / LAN server fallback: call Express /api/zk/sync
+  // 3. Web browser / LAN server fallback: call Express /api/zk/sync
   try {
     const res = await fetch('/api/zk/sync', {
       method: 'POST',
@@ -73,7 +118,7 @@ export async function syncZKTecoDevice(
     return {
       ok: false,
       message:
-        'Browser preview cannot reach private LAN IP directly. Install the Android APK on your office Wi-Fi or import attlog.dat / CSV files.',
+        'Browser preview cannot reach private LAN IP directly. Use the Windows EXE or Android APK on your office network, or import attlog.dat / CSV files.',
     };
   }
 }

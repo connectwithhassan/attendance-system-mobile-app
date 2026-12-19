@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Banknote,
   CalendarCheck2,
+  Cloud,
+  CloudOff,
   FileSpreadsheet,
   LayoutDashboard,
   SlidersHorizontal,
@@ -41,6 +43,7 @@ import { EmployeeEditorSheet } from './components/EmployeeEditorSheet';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { UpdateBanner } from './components/UpdateBanner';
 import { useAppUpdater } from './hooks/useAppUpdater';
+import { useFirestoreSync } from './hooks/useFirestoreSync';
 import type { ZkDevicePunch, ZkDeviceUser } from './native/zktecoBridge';
 import {
   openSavedAndroidFile,
@@ -84,14 +87,27 @@ export default function App() {
   } | null>(null);
   const [exportRetry, setExportRetry] = useState<ExportRetryState | null>(null);
   const updater = useAppUpdater();
+  const policySyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = (message: string, savedFile?: SavedExportResult) => {
+  const showToast = useCallback((message: string, savedFile?: SavedExportResult) => {
     setToast({ message, savedFile });
-  };
+  }, []);
+
+  const cloudSync = useFirestoreSync({
+    store,
+    setStore,
+    onToast: showToast,
+  });
 
   useEffect(() => {
     saveStore(store);
   }, [store]);
+
+  useEffect(() => {
+    return () => {
+      if (policySyncTimerRef.current) clearTimeout(policySyncTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -190,38 +206,40 @@ export default function App() {
       }
       return { ...prev, adjustments: nextAdjustments };
     });
+    void cloudSync.syncAdjustment(key, adj);
     showToast(adj ? `Saved adjustment for ${selectedLog.date}` : `Reverted ${selectedLog.date} to device log`);
   };
 
   const handleSaveEmployee = (profile: EmployeeProfile, originalUserId?: number) => {
-    setStore((prev) => {
-      const exists =
-        originalUserId !== undefined
-          ? prev.employees.some((e) => e.userId === originalUserId)
-          : prev.employees.some((e) => e.userId === profile.userId);
+    const exists =
+      originalUserId !== undefined
+        ? store.employees.some((e) => e.userId === originalUserId)
+        : store.employees.some((e) => e.userId === profile.userId);
 
-      const nextEmployees = exists
-        ? prev.employees.map((e) =>
-            e.userId === (originalUserId ?? profile.userId) ? profile : e
-          )
-        : [...prev.employees, profile];
+    const nextEmployees = exists
+      ? store.employees.map((e) =>
+          e.userId === (originalUserId ?? profile.userId) ? profile : e
+        )
+      : [...store.employees, profile];
+    nextEmployees.sort((a, b) => a.userId - b.userId);
 
-      nextEmployees.sort((a, b) => a.userId - b.userId);
+    const isRenamed = originalUserId !== undefined && originalUserId !== profile.userId;
+    const nextPunches = isRenamed
+      ? store.punches.map((p) =>
+          p.userId === originalUserId ? { ...p, userId: profile.userId } : p
+        )
+      : store.punches;
 
-      // Keep punches synced if User ID was renamed
-      const nextPunches =
-        originalUserId !== undefined && originalUserId !== profile.userId
-          ? prev.punches.map((p) =>
-              p.userId === originalUserId ? { ...p, userId: profile.userId } : p
-            )
-          : prev.punches;
+    setStore((prev) => ({
+      ...prev,
+      employees: nextEmployees,
+      punches: nextPunches,
+    }));
 
-      return {
-        ...prev,
-        employees: nextEmployees,
-        punches: nextPunches,
-      };
-    });
+    void cloudSync.syncEmployee(profile, originalUserId);
+    if (isRenamed) {
+      void cloudSync.syncPunches(nextPunches.filter((p) => p.userId === profile.userId));
+    }
     showToast(`Saved profile for #${profile.userId} ${profile.name}`);
   };
 
@@ -231,14 +249,20 @@ export default function App() {
       employees: prev.employees.filter((e) => e.userId !== userId),
       punches: prev.punches.filter((p) => p.userId !== userId),
     }));
+    void cloudSync.deleteEmployeeDoc(userId);
     showToast(`Removed employee #${userId}`);
   };
 
   const handleUpdatePolicy = (patch: Partial<PayrollPolicy>) => {
+    const nextPolicy = { ...store.policy, ...patch };
     setStore((prev) => ({
       ...prev,
       policy: { ...prev.policy, ...patch },
     }));
+    if (policySyncTimerRef.current) clearTimeout(policySyncTimerRef.current);
+    policySyncTimerRef.current = setTimeout(() => {
+      void cloudSync.syncPolicy(nextPolicy, store.selectedMonth, store.lastSyncAt);
+    }, 600);
   };
 
   const handleImportPunches = (
@@ -246,50 +270,50 @@ export default function App() {
     detectedUserIds: number[],
     sourceLabel: string
   ) => {
-    setStore((prev) => {
-      const existingIds = new Set(prev.employees.map((e) => e.userId));
-      const newEmployees: EmployeeProfile[] = [];
-      for (const uid of detectedUserIds) {
-        if (!existingIds.has(uid)) {
-          newEmployees.push({
-            userId: uid,
-            name: `Employee #${uid}`,
-            department: 'General',
-            designation: 'Staff',
-            shiftHours: 8,
-            fixedSalaryCap: 75000,
-            weeklyOffDay: 'Sunday',
-            bonus: 0,
-            fine: 0,
-            loan: 0,
-          });
-        }
+    const existingIds = new Set(store.employees.map((e) => e.userId));
+    const newEmployees: EmployeeProfile[] = [];
+    for (const uid of detectedUserIds) {
+      if (!existingIds.has(uid)) {
+        newEmployees.push({
+          userId: uid,
+          name: `Employee #${uid}`,
+          department: 'General',
+          designation: 'Staff',
+          shiftHours: 8,
+          fixedSalaryCap: 75000,
+          weeklyOffDay: 'Sunday',
+          bonus: 0,
+          fine: 0,
+          loan: 0,
+        });
       }
+    }
 
-      const mergedEmployees = [...prev.employees, ...newEmployees].sort(
-        (a, b) => a.userId - b.userId
-      );
+    const mergedEmployees = [...store.employees, ...newEmployees].sort(
+      (a, b) => a.userId - b.userId
+    );
 
-      // Deduplicate exact same userId + timestamp
-      const seen = new Set(prev.punches.map((p) => `${p.userId}_${p.timestamp}`));
-      const uniqueIncoming = incoming.filter((p) => {
-        const k = `${p.userId}_${p.timestamp}`;
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      });
-
-      // Automatically jump to the month of imported punches if present
-      const firstImportedMonth = incoming[0]?.timestamp.slice(0, 7);
-
-      return {
-        ...prev,
-        employees: mergedEmployees,
-        punches: [...prev.punches, ...uniqueIncoming],
-        selectedMonth: firstImportedMonth || prev.selectedMonth,
-        lastSyncAt: new Date().toISOString(),
-      };
+    const seen = new Set(store.punches.map((p) => `${p.userId}_${p.timestamp}`));
+    const uniqueIncoming = incoming.filter((p) => {
+      const k = `${p.userId}_${p.timestamp}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
     });
+
+    const firstImportedMonth = incoming[0]?.timestamp.slice(0, 7);
+    const nextSnapshot: TMSStoreState = {
+      ...store,
+      employees: mergedEmployees,
+      punches: [...store.punches, ...uniqueIncoming],
+      selectedMonth: firstImportedMonth || store.selectedMonth,
+      lastSyncAt: new Date().toISOString(),
+    };
+
+    setStore(nextSnapshot);
+    if (cloudSync.user) {
+      void cloudSync.pushLocalToCloud(nextSnapshot);
+    }
     showToast(`Loaded ${incoming.length} punches from ${sourceLabel}`);
   };
 
@@ -300,10 +324,12 @@ export default function App() {
       timestamp: `${date}T${time}`,
       source: 'manual',
     };
+    const nextPunches = [...store.punches, newPunch];
     setStore((prev) => ({
       ...prev,
       punches: [...prev.punches, newPunch],
     }));
+    void cloudSync.syncPunches(nextPunches.filter((p) => p.userId === userId));
     showToast(`Recorded punch #${userId} · ${date} ${time}`);
   };
 
@@ -317,6 +343,7 @@ export default function App() {
       ...prev,
       holidays: [...prev.holidays, newHol],
     }));
+    void cloudSync.syncHoliday(newHol);
     showToast(`Added official holiday: ${name}`);
   };
 
@@ -325,34 +352,53 @@ export default function App() {
       ...prev,
       holidays: prev.holidays.filter((h) => h.id !== id),
     }));
+    void cloudSync.deleteHolidayDoc(id);
     showToast('Holiday removed');
   };
 
   const handleDeviceSyncSuccess = (users: ZkDeviceUser[], devicePunches: ZkDevicePunch[]) => {
-    setStore((prev) => {
-      const existingById = new Map<number, EmployeeProfile>(
-        prev.employees.map((e) => [e.userId, e])
-      );
+    const existingById = new Map<number, EmployeeProfile>(
+      store.employees.map((e) => [e.userId, e])
+    );
 
-      // Merge real device users while keeping existing HR profile settings
-      const syncedEmployees: EmployeeProfile[] = [];
-      const seenUserIds = new Set<number>();
+    const syncedEmployees: EmployeeProfile[] = [];
+    const seenUserIds = new Set<number>();
 
-      for (const u of users) {
-        if (!u || !Number.isFinite(u.userId) || u.userId <= 0 || seenUserIds.has(u.userId)) {
-          continue;
-        }
-        seenUserIds.add(u.userId);
-        const existing = existingById.get(u.userId);
-        if (existing) {
-          syncedEmployees.push({
-            ...existing,
-            name: u.name?.trim() || existing.name,
-          });
-        } else {
-          syncedEmployees.push({
-            userId: u.userId,
-            name: u.name?.trim() || `Employee #${u.userId}`,
+    for (const u of users) {
+      if (!u || !Number.isFinite(u.userId) || u.userId <= 0 || seenUserIds.has(u.userId)) {
+        continue;
+      }
+      seenUserIds.add(u.userId);
+      const existing = existingById.get(u.userId);
+      if (existing) {
+        syncedEmployees.push({
+          ...existing,
+          name: u.name?.trim() || existing.name,
+        });
+      } else {
+        syncedEmployees.push({
+          userId: u.userId,
+          name: u.name?.trim() || `Employee #${u.userId}`,
+          department: 'General',
+          designation: 'Employee',
+          shiftHours: 8,
+          fixedSalaryCap: 0,
+          weeklyOffDay: 'None',
+          bonus: 0,
+          fine: 0,
+          loan: 0,
+        });
+      }
+    }
+
+    for (const p of devicePunches) {
+      if (Number.isFinite(p.userId) && p.userId > 0 && !seenUserIds.has(p.userId)) {
+        seenUserIds.add(p.userId);
+        const existing = existingById.get(p.userId);
+        syncedEmployees.push(
+          existing ?? {
+            userId: p.userId,
+            name: `Employee #${p.userId}`,
             department: 'General',
             designation: 'Employee',
             shiftHours: 8,
@@ -361,56 +407,38 @@ export default function App() {
             bonus: 0,
             fine: 0,
             loan: 0,
-          });
-        }
+          }
+        );
       }
+    }
 
-      // Also include any user IDs that appeared only in attendance logs
-      for (const p of devicePunches) {
-        if (Number.isFinite(p.userId) && p.userId > 0 && !seenUserIds.has(p.userId)) {
-          seenUserIds.add(p.userId);
-          const existing = existingById.get(p.userId);
-          syncedEmployees.push(
-            existing ?? {
-              userId: p.userId,
-              name: `Employee #${p.userId}`,
-              department: 'General',
-              designation: 'Employee',
-              shiftHours: 8,
-              fixedSalaryCap: 0,
-              weeklyOffDay: 'None',
-              bonus: 0,
-              fine: 0,
-              loan: 0,
-            }
-          );
-        }
-      }
+    const finalEmployees =
+      syncedEmployees.length > 0
+        ? syncedEmployees.sort((a, b) => a.userId - b.userId)
+        : store.employees;
 
-      const finalEmployees =
-        syncedEmployees.length > 0
-          ? syncedEmployees.sort((a, b) => a.userId - b.userId)
-          : prev.employees;
+    const convertedPunches: RawPunch[] = devicePunches.map((p, idx) => ({
+      id: `zk_dev_${p.userId}_${p.timestamp}_${idx}`,
+      userId: p.userId,
+      timestamp: p.timestamp.slice(0, 16),
+      source: 'zkteco',
+    }));
 
-      const convertedPunches: RawPunch[] = devicePunches.map((p, idx) => ({
-        id: `zk_dev_${p.userId}_${p.timestamp}_${idx}`,
-        userId: p.userId,
-        timestamp: p.timestamp.slice(0, 16), // YYYY-MM-DDTHH:mm
-        source: 'zkteco',
-      }));
+    const manualPunches = store.punches.filter((p) => p.source === 'manual');
+    const finalPunches =
+      convertedPunches.length > 0 ? [...convertedPunches, ...manualPunches] : store.punches;
 
-      // Preserve manual punches while replacing old device/sample punches with fresh machine data
-      const manualPunches = prev.punches.filter((p) => p.source === 'manual');
-      const finalPunches =
-        convertedPunches.length > 0 ? [...convertedPunches, ...manualPunches] : prev.punches;
+    const nextSnapshot: TMSStoreState = {
+      ...store,
+      employees: finalEmployees,
+      punches: finalPunches,
+      lastSyncAt: new Date().toISOString(),
+    };
 
-      return {
-        ...prev,
-        employees: finalEmployees,
-        punches: finalPunches,
-        lastSyncAt: new Date().toISOString(),
-      };
-    });
+    setStore(nextSnapshot);
+    if (cloudSync.user) {
+      void cloudSync.pushLocalToCloud(nextSnapshot);
+    }
     showToast(`Synced ${users.length} employees & ${devicePunches.length} punches from ZKTeco`);
   };
 
@@ -420,20 +448,22 @@ export default function App() {
         | Partial<UserSettingsJsonExport>
         | Record<string, Record<string, unknown>>;
 
-      // Format A: TMS Android backup JSON ({ employees: [...], adjustments, policy })
       if (Array.isArray((parsed as Partial<UserSettingsJsonExport>).employees)) {
         const p = parsed as Partial<UserSettingsJsonExport>;
-        setStore((prev) => ({
-          ...prev,
+        const nextSnapshot: TMSStoreState = {
+          ...store,
           employees: [...p.employees!].sort((a, b) => a.userId - b.userId),
-          adjustments: p.adjustments ?? prev.adjustments,
-          policy: p.policy ? { ...prev.policy, ...p.policy } : prev.policy,
-        }));
+          adjustments: p.adjustments ?? store.adjustments,
+          policy: p.policy ? { ...store.policy, ...p.policy } : store.policy,
+        };
+        setStore(nextSnapshot);
+        if (cloudSync.user) {
+          void cloudSync.pushLocalToCloud(nextSnapshot);
+        }
         showToast(`Restored ${p.employees!.length} employee profiles from user_settings.json`);
         return;
       }
 
-      // Format B: Python Desktop TMS Ultimate user_settings.json ({ "1": { department, shift_hrs, salary, off_day, bonus, fine, loan, manual_entries } })
       const entries = Object.entries(parsed as Record<string, Record<string, unknown>>).filter(
         ([k, v]) => /^\d+$/.test(k) && v && typeof v === 'object'
       );
@@ -441,70 +471,72 @@ export default function App() {
         throw new Error('Unrecognized user_settings.json format');
       }
 
-      setStore((prev) => {
-        const byId = new Map(prev.employees.map((e) => [e.userId, e]));
-        const nextAdjustments = { ...prev.adjustments };
+      const byId = new Map(store.employees.map((e) => [e.userId, e]));
+      const nextAdjustments = { ...store.adjustments };
 
-        for (const [uidStr, sd] of entries) {
-          const uid = Number(uidStr);
-          const existing = byId.get(uid);
-          const offDayRaw = String(sd.off_day ?? existing?.weeklyOffDay ?? 'None') as DayOfWeekName;
-          byId.set(uid, {
-            userId: uid,
-            name: existing?.name || String(sd.name ?? `Employee #${uid}`),
-            department: String(sd.department ?? existing?.department ?? 'General'),
-            designation: String(sd.designation ?? existing?.designation ?? 'Employee'),
-            shiftHours: Number(sd.shift_hrs ?? existing?.shiftHours ?? 8) || 8,
-            fixedSalaryCap: Number(sd.salary ?? existing?.fixedSalaryCap ?? 0) || 0,
-            weeklyOffDay: offDayRaw,
-            bonus: Number(sd.bonus ?? existing?.bonus ?? 0) || 0,
-            fine: Number(sd.fine ?? existing?.fine ?? 0) || 0,
-            loan: Number(sd.loan ?? existing?.loan ?? 0) || 0,
-          });
+      for (const [uidStr, sd] of entries) {
+        const uid = Number(uidStr);
+        const existing = byId.get(uid);
+        const offDayRaw = String(sd.off_day ?? existing?.weeklyOffDay ?? 'None') as DayOfWeekName;
+        byId.set(uid, {
+          userId: uid,
+          name: existing?.name || String(sd.name ?? `Employee #${uid}`),
+          department: String(sd.department ?? existing?.department ?? 'General'),
+          designation: String(sd.designation ?? existing?.designation ?? 'Employee'),
+          shiftHours: Number(sd.shift_hrs ?? existing?.shiftHours ?? 8) || 8,
+          fixedSalaryCap: Number(sd.salary ?? existing?.fixedSalaryCap ?? 0) || 0,
+          weeklyOffDay: offDayRaw,
+          bonus: Number(sd.bonus ?? existing?.bonus ?? 0) || 0,
+          fine: Number(sd.fine ?? existing?.fine ?? 0) || 0,
+          loan: Number(sd.loan ?? existing?.loan ?? 0) || 0,
+        });
 
-          const manualEntries = sd.manual_entries as Record<string, Record<string, string>> | undefined;
-          if (manualEntries && typeof manualEntries === 'object') {
-            for (const [dt, mv] of Object.entries(manualEntries)) {
-              const key = getAdjustmentKey(uid, dt);
-              if (mv.type === 'Fixed' && mv.val) {
-                const parts = mv.val.split('-').map((s) => s.trim()).filter(Boolean);
-                nextAdjustments[key] = {
-                  userId: uid,
-                  date: dt,
-                  mode: 'MANUAL_PUNCHES',
-                  punches: parts,
-                  reason: 'Imported desktop fixed checkout',
-                  updatedAt: new Date().toISOString(),
-                };
-              } else if (mv.type === 'WFH') {
-                nextAdjustments[key] = {
-                  userId: uid,
-                  date: dt,
-                  mode: 'WFH',
-                  punches: [],
-                  reason: `WFH ${mv.start || ''}-${mv.end || ''}`.trim(),
-                  updatedAt: new Date().toISOString(),
-                };
-              } else if (mv.type === 'Leave') {
-                nextAdjustments[key] = {
-                  userId: uid,
-                  date: dt,
-                  mode: 'PAID_LEAVE',
-                  punches: [],
-                  reason: mv.reason || 'Approved Leave',
-                  updatedAt: new Date().toISOString(),
-                };
-              }
+        const manualEntries = sd.manual_entries as Record<string, Record<string, string>> | undefined;
+        if (manualEntries && typeof manualEntries === 'object') {
+          for (const [dt, mv] of Object.entries(manualEntries)) {
+            const key = getAdjustmentKey(uid, dt);
+            if (mv.type === 'Fixed' && mv.val) {
+              const parts = mv.val.split('-').map((s) => s.trim()).filter(Boolean);
+              nextAdjustments[key] = {
+                userId: uid,
+                date: dt,
+                mode: 'MANUAL_PUNCHES',
+                punches: parts,
+                reason: 'Imported desktop fixed checkout',
+                updatedAt: new Date().toISOString(),
+              };
+            } else if (mv.type === 'WFH') {
+              nextAdjustments[key] = {
+                userId: uid,
+                date: dt,
+                mode: 'WFH',
+                punches: [],
+                reason: `WFH ${mv.start || ''}-${mv.end || ''}`.trim(),
+                updatedAt: new Date().toISOString(),
+              };
+            } else if (mv.type === 'Leave') {
+              nextAdjustments[key] = {
+                userId: uid,
+                date: dt,
+                mode: 'PAID_LEAVE',
+                punches: [],
+                reason: mv.reason || 'Approved Leave',
+                updatedAt: new Date().toISOString(),
+              };
             }
           }
         }
+      }
 
-        return {
-          ...prev,
-          employees: Array.from(byId.values()).sort((a, b) => a.userId - b.userId),
-          adjustments: nextAdjustments,
-        };
-      });
+      const nextSnapshot: TMSStoreState = {
+        ...store,
+        employees: Array.from(byId.values()).sort((a, b) => a.userId - b.userId),
+        adjustments: nextAdjustments,
+      };
+      setStore(nextSnapshot);
+      if (cloudSync.user) {
+        void cloudSync.pushLocalToCloud(nextSnapshot);
+      }
       showToast(`Imported ${entries.length} desktop profiles from user_settings.json`);
     } catch {
       showToast('Could not parse user_settings.json file.');
@@ -517,7 +549,6 @@ export default function App() {
       if (!Array.isArray(parsed)) throw new Error('Expected JSON array');
       const cleaned: OfficialHoliday[] = parsed
         .map((item, idx) => {
-          // Support Python desktop ["2026-08-14", ...] OR object [{ date, name }]
           if (typeof item === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.trim())) {
             return {
               id: `hol_imp_${Date.now()}_${idx}`,
@@ -535,7 +566,11 @@ export default function App() {
           return null;
         })
         .filter((h): h is OfficialHoliday => h !== null);
-      setStore((prev) => ({ ...prev, holidays: cleaned }));
+      const nextSnapshot: TMSStoreState = { ...store, holidays: cleaned };
+      setStore(nextSnapshot);
+      if (cloudSync.user) {
+        void cloudSync.pushLocalToCloud(nextSnapshot);
+      }
       showToast(`Imported ${cleaned.length} holidays from holidays.json`);
     } catch {
       showToast('Could not parse holidays.json file.');
@@ -544,14 +579,17 @@ export default function App() {
 
   const handleMonthChange = (nextMonth: string) => {
     setStore((prev) => {
-      // If user switches to a month with zero punches and zero manual adjustments, preserve their employees & holidays
       return { ...prev, selectedMonth: nextMonth };
     });
+    void cloudSync.syncPolicy(store.policy, nextMonth, store.lastSyncAt);
   };
 
   const handleReloadSampleData = () => {
     const fresh = createSampleDataset(store.selectedMonth);
     setStore(fresh);
+    if (cloudSync.user) {
+      void cloudSync.pushLocalToCloud(fresh);
+    }
     showToast(`Loaded sample ZKTeco attendance for ${formatMonthLabel(store.selectedMonth)}`);
   };
 
@@ -608,9 +646,27 @@ export default function App() {
           </nav>
 
           <div className="border-t border-slate-200 p-4 space-y-3">
+            <button
+              type="button"
+              onClick={() =>
+                cloudSync.user ? setActiveTab('sync') : void cloudSync.signInWithGoogle()
+              }
+              className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
+            >
+              {cloudSync.user ? (
+                <Cloud className="h-4 w-4 shrink-0 text-teal-700" />
+              ) : (
+                <CloudOff className="h-4 w-4 shrink-0 text-slate-400" />
+              )}
+              <span className="truncate">
+                {cloudSync.user
+                  ? cloudSync.user.email || 'Cloud Synced'
+                  : 'Sign in to Sync PC & Phone'}
+              </span>
+            </button>
             <PWAInstallButton compact />
             <p className="text-xs text-slate-500 leading-relaxed">
-              Offline Payroll Engine · ZKTeco Port {store.policy.devicePort}
+              PC &amp; Phone Cloud Sync · ZKTeco Port {store.policy.devicePort}
             </p>
           </div>
         </aside>
@@ -630,12 +686,39 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  cloudSync.user ? setActiveTab('sync') : void cloudSync.signInWithGoogle()
+                }
+                aria-label={cloudSync.user ? 'Cloud Sync active' : 'Sign in to sync PC and phone'}
+                title={
+                  cloudSync.user
+                    ? `Cloud Sync: ${cloudSync.user.email || 'Connected'}`
+                    : 'Sign in with Google to sync PC & Phone'
+                }
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:h-10 sm:px-3 cursor-pointer"
+              >
+                {cloudSync.user ? (
+                  <Cloud className="h-4 w-4 shrink-0 text-teal-700" />
+                ) : (
+                  <CloudOff className="h-4 w-4 shrink-0 text-slate-400" />
+                )}
+                <span className="hidden md:inline whitespace-nowrap">
+                  {cloudSync.user
+                    ? cloudSync.status === 'syncing'
+                      ? 'Syncing...'
+                      : 'Cloud Synced'
+                    : 'Sync PC & Phone'}
+                </span>
+              </button>
+
               <input
                 type="month"
                 aria-label="Select payroll month"
                 value={store.selectedMonth}
                 onChange={(e) => handleMonthChange(e.target.value)}
-                className="h-9 w-[142px] rounded-lg border border-slate-200 bg-slate-50 px-2 font-mono text-xs font-medium text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:h-10 sm:w-auto sm:px-3"
+                className="h-9 w-[132px] rounded-lg border border-slate-200 bg-slate-50 px-2 font-mono text-xs font-medium text-slate-800 focus:border-teal-600 focus:bg-white focus:outline-none sm:h-10 sm:w-auto sm:px-3"
               />
               <button
                 type="button"
@@ -706,6 +789,7 @@ export default function App() {
                 holidays={store.holidays}
                 policy={store.policy}
                 month={store.selectedMonth}
+                cloudSync={cloudSync}
                 updater={updater}
                 onUpdatePolicy={handleUpdatePolicy}
                 onDeviceSyncSuccess={handleDeviceSyncSuccess}
@@ -859,7 +943,7 @@ export default function App() {
                   }}
                   className="rounded-lg bg-slate-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-600 cursor-pointer"
                 >
-                  Share
+                  {toast.savedFile.platform === 'windows' ? 'Show in Folder' : 'Share'}
                 </button>
               </>
             )}

@@ -1,0 +1,279 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Root payroll workspace owned by an authenticated HR manager, storing company policy and biometric device configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Organization display name printed on Excel and PDF reports."
+        },
+        "currencySymbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8,
+          "description": "Currency symbol or ISO code such as PKR or USD."
+        },
+        "breakDeductionEnabled": {
+          "type": "boolean",
+          "description": "Whether break deduction is applied to full shift workers."
+        },
+        "breakDeductionHours": {
+          "type": "number",
+          "description": "Break deduction duration in hours (0 to 4)."
+        },
+        "breakShiftThresholdHours": {
+          "type": "number",
+          "description": "Minimum shift duration in hours where break deduction applies."
+        },
+        "deviceIp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "LAN IP address of the ZKTeco biometric terminal."
+        },
+        "devicePort": {
+          "type": "number",
+          "description": "TCP/UDP port of the ZKTeco terminal (default 4370)."
+        },
+        "selectedMonth": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$",
+          "description": "Active payroll month in YYYY-MM format."
+        },
+        "lastSyncAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp of the most recent biometric sync."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "companyName",
+        "currencySymbol",
+        "breakDeductionEnabled",
+        "breakDeductionHours",
+        "breakShiftThresholdHours",
+        "deviceIp",
+        "devicePort",
+        "selectedMonth",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Dedicated employee profile and monthly salary settings synced across PC and Android.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "number",
+          "description": "Numeric ZKTeco biometric User ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "designation": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "shiftHours": {
+          "type": "number"
+        },
+        "fixedSalaryCap": {
+          "type": "number"
+        },
+        "weeklyOffDay": {
+          "type": "string",
+          "enum": ["Sunday", "None", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+        },
+        "bonus": {
+          "type": "number"
+        },
+        "fine": {
+          "type": "number"
+        },
+        "loan": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "userId",
+        "name",
+        "department",
+        "designation",
+        "shiftHours",
+        "fixedSalaryCap",
+        "weeklyOffDay",
+        "bonus",
+        "fine",
+        "loan",
+        "updatedAt"
+      ]
+    },
+    "ManualAdjustment": {
+      "title": "ManualAdjustment",
+      "description": "HR manual fix for missing checkouts, WFH, or leave overrides on a specific employee date.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "number"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["NONE", "MANUAL_PUNCHES", "WFH", "PAID_LEAVE", "UNPAID_LEAVE"]
+        },
+        "punches": {
+          "type": "array",
+          "description": "Up to 6 HH:mm punch times."
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "userId", "date", "mode", "punches", "reason", "updatedAt"]
+    },
+    "OfficialHoliday": {
+      "title": "OfficialHoliday",
+      "description": "Company official holiday credited with full shift hours.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "date", "name", "updatedAt"]
+    },
+    "PunchBatch": {
+      "title": "PunchBatch",
+      "description": "Compact monthly batch of raw biometric punch timestamps for one employee to keep Firestore reads/writes quota-efficient.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "month": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "userId": {
+          "type": "number"
+        },
+        "timestamps": {
+          "type": "array",
+          "description": "Bounded list (<= 220) of YYYY-MM-DDTHH:mm punch strings."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["zkteco", "import", "manual"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "month", "userId", "timestamps", "source", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{ownerId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Root payroll workspace configuration owned strictly by request.auth.uid."
+    },
+    "/workspaces/{ownerId}/employees/{empId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Employee payroll profiles belonging to the workspace owner."
+    },
+    "/workspaces/{ownerId}/adjustments/{adjId}": {
+      "schema": { "$ref": "#/entities/ManualAdjustment" },
+      "description": "Manual attendance overrides (fixed checkouts, WFH, leaves)."
+    },
+    "/workspaces/{ownerId}/holidays/{holidayId}": {
+      "schema": { "$ref": "#/entities/OfficialHoliday" },
+      "description": "Official holidays managed by the workspace owner."
+    },
+    "/workspaces/{ownerId}/punchBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/PunchBatch" },
+      "description": "Monthly per-employee biometric punch timestamp batches."
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Download, X } from 'lucide-react';
 import type { AppUpdateInfo } from '../hooks/useAppUpdater';
+import { isRunningInsideWindowsExe } from '../native/zktecoBridge';
 
 interface UpdateBannerProps {
   currentVersion: string;
@@ -13,6 +14,15 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
   updateInfo,
   onDismiss,
 }) => {
+  const isWindows = isRunningInsideWindowsExe();
+
+  const handleWindowsDownload = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (isWindows && window.tmsDesktop) {
+      e.preventDefault();
+      void window.tmsDesktop.openExternal(updateInfo.downloadUrl);
+    }
+  };
+
   return (
     <div
       role="region"
@@ -24,20 +34,21 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
           <span className="font-semibold">Update v{updateInfo.latestVersion} available</span>
           <span className="mx-1.5 text-teal-700" aria-hidden="true">·</span>
           <span className="text-teal-800">
-            Installed v{currentVersion} — tap to download and install the latest APK over your current app.
+            Installed v{currentVersion} — download the latest {updateInfo.platformLabel} while keeping your payroll data synced.
           </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           <a
-            href={updateInfo.apkUrl}
+            href={updateInfo.downloadUrl}
+            onClick={handleWindowsDownload}
             download
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5 shrink-0" />
-            <span>Update APK</span>
+            <span>Update {isWindows ? 'EXE' : 'APK'}</span>
           </a>
           <button
             type="button"

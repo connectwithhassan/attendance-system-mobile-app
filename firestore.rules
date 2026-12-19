@@ -1,0 +1,386 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(ownerId) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && isValidId(ownerId)
+        && request.auth.uid == ownerId;
+    }
+
+    function workspaceExists(ownerId) {
+      return exists(/databases/$(database)/documents/workspaces/$(ownerId));
+    }
+
+    function isValidWorkspace(data, ownerId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'companyName',
+          'currencySymbol',
+          'breakDeductionEnabled',
+          'breakDeductionHours',
+          'breakShiftThresholdHours',
+          'deviceIp',
+          'devicePort',
+          'selectedMonth',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'companyName',
+          'currencySymbol',
+          'breakDeductionEnabled',
+          'breakDeductionHours',
+          'breakShiftThresholdHours',
+          'deviceIp',
+          'devicePort',
+          'selectedMonth',
+          'lastSyncAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == ownerId
+        && isValidId(data.ownerId)
+        && data.companyName is string
+        && data.companyName.size() >= 1
+        && data.companyName.size() <= 120
+        && data.currencySymbol is string
+        && data.currencySymbol.size() >= 1
+        && data.currencySymbol.size() <= 8
+        && data.breakDeductionEnabled is bool
+        && data.breakDeductionHours is number
+        && data.breakDeductionHours >= 0
+        && data.breakDeductionHours <= 4
+        && data.breakShiftThresholdHours is number
+        && data.breakShiftThresholdHours >= 0
+        && data.breakShiftThresholdHours <= 24
+        && data.deviceIp is string
+        && data.deviceIp.size() >= 1
+        && data.deviceIp.size() <= 64
+        && data.devicePort is number
+        && data.devicePort >= 1
+        && data.devicePort <= 65535
+        && data.selectedMonth is string
+        && data.selectedMonth.size() == 7
+        && data.selectedMonth.matches('^\\d{4}-\\d{2}$')
+        && (!('lastSyncAt' in data) || (data.lastSyncAt is string && data.lastSyncAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data, ownerId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'userId',
+          'name',
+          'department',
+          'designation',
+          'shiftHours',
+          'fixedSalaryCap',
+          'weeklyOffDay',
+          'bonus',
+          'fine',
+          'loan',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'userId',
+          'name',
+          'department',
+          'designation',
+          'shiftHours',
+          'fixedSalaryCap',
+          'weeklyOffDay',
+          'bonus',
+          'fine',
+          'loan',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == ownerId
+        && isValidId(data.ownerId)
+        && data.userId is number
+        && data.userId >= 1
+        && data.userId <= 9999999
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 100
+        && data.department is string
+        && data.department.size() <= 80
+        && data.designation is string
+        && data.designation.size() <= 80
+        && data.shiftHours is number
+        && data.shiftHours >= 0
+        && data.shiftHours <= 24
+        && data.fixedSalaryCap is number
+        && data.fixedSalaryCap >= 0
+        && data.fixedSalaryCap <= 100000000
+        && data.weeklyOffDay in [
+          'Sunday',
+          'None',
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday'
+        ]
+        && data.bonus is number
+        && data.bonus >= 0
+        && data.bonus <= 100000000
+        && data.fine is number
+        && data.fine >= 0
+        && data.fine <= 100000000
+        && data.loan is number
+        && data.loan >= 0
+        && data.loan <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdjustment(data, ownerId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'userId',
+          'date',
+          'mode',
+          'punches',
+          'reason',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'userId',
+          'date',
+          'mode',
+          'punches',
+          'reason',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == ownerId
+        && isValidId(data.ownerId)
+        && data.userId is number
+        && data.userId >= 1
+        && data.userId <= 9999999
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.mode in ['NONE', 'MANUAL_PUNCHES', 'WFH', 'PAID_LEAVE', 'UNPAID_LEAVE']
+        && data.punches is list
+        && data.punches.size() <= 6
+        && (data.punches.size() == 0 || (data.punches[0] is string && data.punches[0].size() <= 8))
+        && data.reason is string
+        && data.reason.size() <= 240
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHoliday(data, ownerId) {
+      return data.keys().hasAll(['ownerId', 'date', 'name', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'date', 'name', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == ownerId
+        && isValidId(data.ownerId)
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPunchBatch(data, ownerId) {
+      return data.keys().hasAll(['ownerId', 'month', 'userId', 'timestamps', 'source', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'month', 'userId', 'timestamps', 'source', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == ownerId
+        && isValidId(data.ownerId)
+        && data.month is string
+        && data.month.size() == 7
+        && data.month.matches('^\\d{4}-\\d{2}$')
+        && data.userId is number
+        && data.userId >= 1
+        && data.userId <= 9999999
+        && data.timestamps is list
+        && data.timestamps.size() <= 220
+        && (data.timestamps.size() == 0 || (data.timestamps[0] is string && data.timestamps[0].size() <= 24))
+        && data.source in ['zkteco', 'import', 'manual']
+        && data.updatedAt is timestamp;
+    }
+
+    // Root payroll workspace owned strictly by request.auth.uid
+    match /workspaces/{ownerId} {
+      allow get: if isVerifiedOwner(ownerId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(ownerId)
+        && isValidWorkspace(incoming(), ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(ownerId)
+        && isValidWorkspace(incoming(), ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'companyName',
+          'currencySymbol',
+          'breakDeductionEnabled',
+          'breakDeductionHours',
+          'breakShiftThresholdHours',
+          'deviceIp',
+          'devicePort',
+          'selectedMonth',
+          'lastSyncAt',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(ownerId);
+
+      // Employees subcollection (tenant-isolated by {ownerId} == request.auth.uid)
+      match /employees/{empId} {
+        allow get: if isVerifiedOwner(ownerId) && isValidId(empId);
+        allow list: if isVerifiedOwner(ownerId);
+
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(empId)
+          && workspaceExists(ownerId)
+          && isValidEmployee(incoming(), ownerId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(ownerId)
+          && isValidId(empId)
+          && workspaceExists(ownerId)
+          && isValidEmployee(incoming(), ownerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'userId',
+            'name',
+            'department',
+            'designation',
+            'shiftHours',
+            'fixedSalaryCap',
+            'weeklyOffDay',
+            'bonus',
+            'fine',
+            'loan',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(ownerId) && isValidId(empId);
+      }
+
+      // Manual Attendance Adjustments subcollection
+      match /adjustments/{adjId} {
+        allow get: if isVerifiedOwner(ownerId) && isValidId(adjId);
+        allow list: if isVerifiedOwner(ownerId);
+
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(adjId)
+          && workspaceExists(ownerId)
+          && isValidAdjustment(incoming(), ownerId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(ownerId)
+          && isValidId(adjId)
+          && workspaceExists(ownerId)
+          && isValidAdjustment(incoming(), ownerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().userId == existing().userId
+          && incoming().date == existing().date
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'mode',
+            'punches',
+            'reason',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(ownerId) && isValidId(adjId);
+      }
+
+      // Official Holidays subcollection
+      match /holidays/{holidayId} {
+        allow get: if isVerifiedOwner(ownerId) && isValidId(holidayId);
+        allow list: if isVerifiedOwner(ownerId);
+
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(holidayId)
+          && workspaceExists(ownerId)
+          && isValidHoliday(incoming(), ownerId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(ownerId)
+          && isValidId(holidayId)
+          && workspaceExists(ownerId)
+          && isValidHoliday(incoming(), ownerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date',
+            'name',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(ownerId) && isValidId(holidayId);
+      }
+
+      // Compact Monthly Biometric Punch Batches subcollection
+      match /punchBatches/{batchId} {
+        allow get: if isVerifiedOwner(ownerId) && isValidId(batchId);
+        allow list: if isVerifiedOwner(ownerId);
+
+        allow create: if isVerifiedOwner(ownerId)
+          && isValidId(batchId)
+          && workspaceExists(ownerId)
+          && isValidPunchBatch(incoming(), ownerId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(ownerId)
+          && isValidId(batchId)
+          && workspaceExists(ownerId)
+          && isValidPunchBatch(incoming(), ownerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().month == existing().month
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'timestamps',
+            'source',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(ownerId) && isValidId(batchId);
+      }
+    }
+  }
+}

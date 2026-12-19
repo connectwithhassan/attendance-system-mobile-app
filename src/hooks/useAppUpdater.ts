@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { isRunningInsideWindowsExe } from '../native/zktecoBridge';
 
 const REPO_STORAGE_KEY = 'tms_ultimate_github_repo';
 
@@ -11,6 +12,9 @@ export interface AppUpdateInfo {
   latestBuild: number;
   tagName: string;
   apkUrl: string;
+  exeUrl: string;
+  downloadUrl: string;
+  platformLabel: 'Windows EXE' | 'Android APK';
   releaseUrl: string;
   publishedAt: string;
   notes: string;
@@ -42,12 +46,11 @@ function isRemoteNewer(
 }
 
 function sanitizeRepoSlug(raw: string): string {
-  const trimmed = raw
+  return raw
     .trim()
     .replace(/^https?:\/\/github\.com\//i, '')
     .replace(/\.git$/i, '')
     .replace(/^\/+|\/+$/g, '');
-  return trimmed;
 }
 
 export function useAppUpdater() {
@@ -66,6 +69,8 @@ export function useAppUpdater() {
   const [error, setError] = useState<string | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+
+  const isWindows = isRunningInsideWindowsExe();
 
   const setRepo = useCallback((next: string) => {
     const clean = sanitizeRepoSlug(next);
@@ -101,7 +106,7 @@ export function useAppUpdater() {
         if (res.status === 404) {
           setStatus('error');
           setError(
-            'No GitHub Release found yet. Push to main so GitHub Actions builds and publishes the first APK release.'
+            'No GitHub Release found yet. Push to main so GitHub Actions builds and publishes the APK & EXE release.'
           );
           return;
         }
@@ -126,21 +131,33 @@ export function useAppUpdater() {
         const latestApkAsset =
           assets.find((a) => a.name === 'TMS-Ultimate-latest.apk') ||
           assets.find((a) => a.name?.toLowerCase().endsWith('.apk'));
+        const latestExeAsset =
+          assets.find((a) => a.name === 'TMS-Ultimate-latest.exe') ||
+          assets.find((a) => a.name?.toLowerCase().endsWith('.exe'));
 
         const apkUrl =
           latestApkAsset?.browser_download_url ||
           `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.apk`;
+        const exeUrl =
+          latestExeAsset?.browser_download_url ||
+          `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.exe`;
 
         const hasUpdate = isRemoteNewer(latestVersion, latestBuild, APP_VERSION, APP_BUILD);
+        const platformLabel = isWindows ? 'Windows EXE' : 'Android APK';
 
         const info: AppUpdateInfo = {
           latestVersion,
           latestBuild,
           tagName,
           apkUrl,
+          exeUrl,
+          downloadUrl: isWindows ? exeUrl : apkUrl,
+          platformLabel,
           releaseUrl: release.html_url || `https://github.com/${targetRepo}/releases/latest`,
           publishedAt: release.published_at || new Date().toISOString(),
-          notes: (release.body || '').split('\n')[0]?.trim() || 'New Android APK release available.',
+          notes:
+            (release.body || '').split('\n')[0]?.trim() ||
+            `New ${platformLabel} release available.`,
           hasUpdate,
         };
 
@@ -155,11 +172,11 @@ export function useAppUpdater() {
         setError(
           err instanceof Error
             ? `Could not check GitHub Releases (${err.message}).`
-            : 'Could not reach GitHub Releases. Verify internet connection and public repository access.'
+            : 'Could not reach GitHub Releases. Verify internet connection and repository access.'
         );
       }
     },
-    [repo]
+    [repo, isWindows]
   );
 
   // Automatic background update check on launch when repository is configured
@@ -175,6 +192,7 @@ export function useAppUpdater() {
   return {
     currentVersion: APP_VERSION,
     currentBuild: APP_BUILD,
+    isWindows,
     repo,
     setRepo,
     status,

@@ -1,0 +1,17 @@
+appId: com.tmsultimate.payroll
+productName: TMS Ultimate
+directories:
+  output: release-win
+files:
+  - dist/**/*
+  - electron/**/*
+  - public/pwa-512x512.png
+  - firebase-applet-config.json
+  - package.json
+asar: true
+win:
+  target:
+    - portable
+  icon: public/pwa-512x512.png
+portable:
+  artifactName: TMS-Ultimate-v${version}.exe

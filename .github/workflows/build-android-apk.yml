@@ -1,4 +1,4 @@
-name: Build & Release Android APK
+name: Build & Release Android APK + Windows EXE
 
 on:
   push:
@@ -209,6 +209,8 @@ jobs:
               tag: process.env.TAG,
               apkUrl: `https://github.com/${process.env.REPO}/releases/download/${process.env.TAG}/TMS-Ultimate-v${process.env.VERSION_NAME}.apk`,
               latestApkUrl: `https://github.com/${process.env.REPO}/releases/latest/download/TMS-Ultimate-latest.apk`,
+              exeUrl: `https://github.com/${process.env.REPO}/releases/download/${process.env.TAG}/TMS-Ultimate-v${process.env.VERSION_NAME}.exe`,
+              latestExeUrl: `https://github.com/${process.env.REPO}/releases/latest/download/TMS-Ultimate-latest.exe`,
               releaseUrl: `https://github.com/${process.env.REPO}/releases/tag/${process.env.TAG}`,
               notes: process.env.COMMIT_MSG || "Latest TMS Ultimate build",
               publishedAt: new Date().toISOString()
@@ -216,19 +218,106 @@ jobs:
             fs.writeFileSync("release-out/latest.json", JSON.stringify(payload, null, 2));
           '
 
-      - name: Publish GitHub Release for Auto-Updates
+      - name: Publish Android APK to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: TMS Ultimate ${{ steps.version.outputs.tag }}
           body: |
-            Automated Android APK build for **TMS Ultimate** (`${{ steps.version.outputs.tag }}`, build `#${{ steps.version.outputs.version_code }}`).
+            Automated **Android APK + Windows EXE** build for **TMS Ultimate** (`${{ steps.version.outputs.tag }}`, build `#${{ steps.version.outputs.version_code }}`).
 
-            ### Install / Auto-Update on Android
-            - Download **`TMS-Ultimate-latest.apk`** below on your Android device and tap to install.
-            - Existing TMS Ultimate APK installations automatically detect this release and prompt to update in-place while keeping your local payroll data.
+            ### Downloads
+            - **Windows PC (`.exe`)**: Download **`TMS-Ultimate-latest.exe`** and double-click to run (portable, no setup required; connects directly to ZKTeco LAN port 4370).
+            - **Android Phone (`.apk`)**: Download **`TMS-Ultimate-latest.apk`** and tap to install or update in-place.
+
+            ### Real-Time PC & Phone Sync
+            - Sign in with the same **Google account** inside **Device & Setup -> PC & Phone Live Cloud Sync** on both your Windows PC and Android phone to keep all employees, punches, adjustments, and holidays synced automatically.
           files: |
             release-out/TMS-Ultimate-v${{ steps.version.outputs.version_name }}.apk
             release-out/TMS-Ultimate-latest.apk
             release-out/latest.json
+          make_latest: true
+
+  build-windows-exe:
+    name: Build Windows EXE & Attach to Release
+    needs: [build-android-apk]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Compute App Version
+        id: version
+        run: |
+          BASE_VER=$(node -p "require('./package.json').version || '1.0.0'" | cut -d. -f1-2)
+          BUILD_NUM="${{ github.run_number }}"
+          APP_VER="${BASE_VER}.${BUILD_NUM}"
+          echo "version_name=${APP_VER}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${APP_VER}" >> "$GITHUB_OUTPUT"
+          echo "Building Windows EXE for TMS Ultimate v${APP_VER} (build ${BUILD_NUM})"
+
+      - name: Install dependencies & Electron packager
+        run: |
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm install -D --legacy-peer-deps --no-audit --no-fund electron@35 electron-builder@25
+
+      - name: Build web bundle with embedded version & GitHub repo
+        env:
+          VITE_APP_VERSION: ${{ steps.version.outputs.version_name }}
+          VITE_APP_BUILD: ${{ steps.version.outputs.version_code }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: npm run build
+
+      - name: Configure package.json for Electron Windows build
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.name = "tms-ultimate";
+            pkg.version = process.env.VERSION_NAME;
+            pkg.description = "TMS Ultimate Payroll and Attendance System";
+            pkg.author = "TMS Ultimate";
+            pkg.main = "electron/main.cjs";
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
+          '
+
+      - name: Package Portable Windows EXE
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win portable --x64 --publish never
+
+      - name: Prepare Windows EXE release assets
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          mkdir -p release-out
+          EXE_FILE=$(find release-win -maxdepth 2 -type f -name "*.exe" | head -n 1)
+          if [ -z "$EXE_FILE" ]; then
+            echo "ERROR: No .exe artifact found in release-win/"
+            ls -la release-win || true
+            exit 1
+          fi
+          echo "Packaged Windows EXE: $EXE_FILE"
+          cp "$EXE_FILE" "release-out/TMS-Ultimate-v${VERSION_NAME}.exe"
+          cp "$EXE_FILE" "release-out/TMS-Ultimate-latest.exe"
+
+      - name: Attach Windows EXE to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          files: |
+            release-out/TMS-Ultimate-v${{ steps.version.outputs.version_name }}.exe
+            release-out/TMS-Ultimate-latest.exe
           make_latest: true
