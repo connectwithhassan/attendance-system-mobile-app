@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
@@ -8,8 +8,15 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { syncZKTecoDeviceNode } = require('./zkteco.cjs');
 
-const CHROME_WIN_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+
+const CHROME_VERSION = process.versions.chrome || '134.0.0.0';
+const CHROME_WIN_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_VERSION} Safari/537.36`;
+const FIREFOX_WIN_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0';
+const CHROME_MOBILE_UA = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_VERSION} Mobile Safari/537.36`;
+
+app.userAgentFallback = CHROME_WIN_UA;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -274,7 +281,44 @@ async function createMainWindow() {
   await mainWindow.loadURL(`http://localhost:${port}`);
 }
 
-// IPC: Clean Native Google OIDC Sign-In window (no protocol interception, no unauthorized-domain)
+let authSessionConfigured = false;
+let activeAuthMode = 'firefox';
+
+function getConfiguredAuthSession() {
+  const authSession = session.fromPartition('persist:tms-google-auth');
+  if (!authSessionConfigured) {
+    authSessionConfigured = true;
+    authSession.webRequest.onBeforeSendHeaders(
+      {
+        urls: [
+          'https://*.google.com/*',
+          'https://*.googleapis.com/*',
+          'https://*.gstatic.com/*',
+          'https://*.firebaseapp.com/*',
+        ],
+      },
+      (details, callback) => {
+        const headers = { ...details.requestHeaders };
+        for (const key of Object.keys(headers)) {
+          const lower = key.toLowerCase();
+          if (
+            lower.startsWith('sec-ch-ua') ||
+            lower === 'x-requested-with' ||
+            lower === 'user-agent'
+          ) {
+            delete headers[key];
+          }
+        }
+        headers['User-Agent'] =
+          activeAuthMode === 'mobile' ? CHROME_MOBILE_UA : FIREFOX_WIN_UA;
+        callback({ requestHeaders: headers });
+      }
+    );
+  }
+  return authSession;
+}
+
+// IPC: Clean Native Google OIDC Sign-In window (strips Electron & sec-ch-ua fingerprints)
 ipcMain.handle('auth:googleSignIn', async (_event, { authUrl, redirectUri }) => {
   if (
     typeof authUrl !== 'string' ||
@@ -287,8 +331,14 @@ ipcMain.handle('auth:googleSignIn', async (_event, { authUrl, redirectUri }) => 
     throw new Error('Invalid OAuth redirect URI.');
   }
 
+  const authSession = getConfiguredAuthSession();
+  activeAuthMode = 'firefox';
+  authSession.setUserAgent(FIREFOX_WIN_UA);
+
   return new Promise((resolve, reject) => {
     let settled = false;
+    let triedMobileFallback = false;
+
     const authWin = new BrowserWindow({
       width: 500,
       height: 680,
@@ -298,13 +348,25 @@ ipcMain.handle('auth:googleSignIn', async (_event, { authUrl, redirectUri }) => 
       autoHideMenuBar: true,
       backgroundColor: '#FFFFFF',
       webPreferences: {
+        session: authSession,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
       },
     });
 
-    authWin.webContents.setUserAgent(CHROME_WIN_UA);
+    authWin.webContents.setUserAgent(FIREFOX_WIN_UA);
+
+    authWin.webContents.setWindowOpenHandler(({ url }) => {
+      if (typeof url === 'string' && url.startsWith('https://accounts.google.com/')) {
+        void authWin.loadURL(url, {
+          userAgent: activeAuthMode === 'mobile' ? CHROME_MOBILE_UA : FIREFOX_WIN_UA,
+        });
+      } else if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+        void shell.openExternal(url);
+      }
+      return { action: 'deny' };
+    });
 
     const finishSuccess = (idToken) => {
       if (settled) return;
@@ -320,8 +382,26 @@ ipcMain.handle('auth:googleSignIn', async (_event, { authUrl, redirectUri }) => 
       reject(new Error(message));
     };
 
+    const checkRejectedFallback = (rawUrl) => {
+      if (settled || triedMobileFallback || !rawUrl) return;
+      if (
+        /accounts\.google\.com\/.*\/rejected/i.test(rawUrl) ||
+        /\/signin\/rejected/i.test(rawUrl)
+      ) {
+        triedMobileFallback = true;
+        activeAuthMode = 'mobile';
+        authSession.setUserAgent(CHROME_MOBILE_UA);
+        authWin.webContents.setUserAgent(CHROME_MOBILE_UA);
+        void authWin.loadURL(authUrl, { userAgent: CHROME_MOBILE_UA });
+      }
+    };
+
     const inspectUrl = (rawUrl, event) => {
-      if (settled || !rawUrl || !rawUrl.startsWith(expectedPrefix)) return;
+      if (settled || !rawUrl) return;
+      if (!rawUrl.startsWith(expectedPrefix)) {
+        checkRejectedFallback(rawUrl);
+        return;
+      }
       try {
         const u = new URL(rawUrl);
         const hashParams = new URLSearchParams(u.hash.startsWith('#') ? u.hash.slice(1) : u.hash);
@@ -356,7 +436,7 @@ ipcMain.handle('auth:googleSignIn', async (_event, { authUrl, redirectUri }) => 
       }
     });
 
-    void authWin.loadURL(authUrl);
+    void authWin.loadURL(authUrl, { userAgent: FIREFOX_WIN_UA });
   });
 });
 
