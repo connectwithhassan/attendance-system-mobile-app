@@ -81,14 +81,15 @@ jobs:
             gradle = gradle.replace(/versionName\s+"[^"]+"/, `versionName "${process.env.VERSION_NAME}"`);
             fs.writeFileSync(gradlePath, gradle, "utf8");
 
-            // 2. Copy native ZKTecoPlugin.java, FileExportPlugin.java, and MainActivity.java
+            // 2. Copy native ZKTecoPlugin.java, FileExportPlugin.java, AppUpdaterPlugin.java, and MainActivity.java
             const javaPkgDir = "android/app/src/main/java/com/tmsultimate/payroll";
             fs.mkdirSync(javaPkgDir, { recursive: true });
             fs.copyFileSync("android-native/ZKTecoPlugin.java", path.join(javaPkgDir, "ZKTecoPlugin.java"));
             fs.copyFileSync("android-native/FileExportPlugin.java", path.join(javaPkgDir, "FileExportPlugin.java"));
+            fs.copyFileSync("android-native/AppUpdaterPlugin.java", path.join(javaPkgDir, "AppUpdaterPlugin.java"));
             fs.copyFileSync("android-native/MainActivity.java", path.join(javaPkgDir, "MainActivity.java"));
 
-            // 3. Configure AndroidManifest.xml with cleartext LAN traffic & network permissions
+            // 3. Configure AndroidManifest.xml with cleartext LAN traffic, network & in-app install permissions
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let manifest = fs.readFileSync(manifestPath, "utf8");
             if (!manifest.includes("usesCleartextTraffic")) {
@@ -101,6 +102,7 @@ jobs:
               "android.permission.INTERNET",
               "android.permission.ACCESS_NETWORK_STATE",
               "android.permission.ACCESS_WIFI_STATE",
+              "android.permission.REQUEST_INSTALL_PACKAGES",
             ]) {
               if (!manifest.includes(perm)) {
                 manifest = manifest.replace(
@@ -110,6 +112,16 @@ jobs:
               }
             }
             fs.writeFileSync(manifestPath, manifest, "utf8");
+
+            // 3b. Ensure FileProvider paths allow in-app downloaded APK installation
+            const xmlDir = "android/app/src/main/res/xml";
+            fs.mkdirSync(xmlDir, { recursive: true });
+            const fpPath = path.join(xmlDir, "file_paths.xml");
+            fs.writeFileSync(
+              fpPath,
+              `<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n    <external-path name="my_images" path="." />\n    <external-files-path name="my_external_files" path="." />\n    <cache-path name="my_cache_files" path="." />\n</paths>\n`,
+              "utf8"
+            );
 
             // 4. Copy TMS Ultimate brand icons into Android launcher mipmap folders
             const resDir = "android/app/src/main/res";

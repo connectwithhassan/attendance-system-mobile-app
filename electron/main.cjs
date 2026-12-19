@@ -2,8 +2,10 @@
 
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const { syncZKTecoDeviceNode } = require('./zkteco.cjs');
 
 const MIME_TYPES = {
@@ -24,6 +26,96 @@ const MIME_TYPES = {
 
 let staticServer = null;
 let mainWindow = null;
+
+function isAllowedUpdateUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase();
+    return (
+      host === 'github.com' ||
+      host.endsWith('.github.com') ||
+      host === 'githubusercontent.com' ||
+      host.endsWith('.githubusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirectCount > 6) {
+      reject(new Error('Too many redirects while downloading update.'));
+      return;
+    }
+    if (!isAllowedUpdateUrl(url)) {
+      reject(new Error('Blocked update download from untrusted host.'));
+      return;
+    }
+
+    const req = https.get(
+      url,
+      { headers: { 'User-Agent': 'TMS-Ultimate-Desktop-Updater' } },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (
+          status === 301 ||
+          status === 302 ||
+          status === 303 ||
+          status === 307 ||
+          status === 308
+        ) {
+          const nextUrl = res.headers.location;
+          res.resume();
+          if (!nextUrl) {
+            reject(new Error('Redirect missing Location header.'));
+            return;
+          }
+          downloadFileWithProgress(nextUrl, destPath, onProgress, redirectCount + 1)
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
+
+        if (status !== 200) {
+          res.resume();
+          reject(new Error(`GitHub download failed with HTTP ${status}.`));
+          return;
+        }
+
+        const totalBytes = Number(res.headers['content-length'] || '0') || 0;
+        let downloadedBytes = 0;
+        let lastPct = -1;
+
+        const out = fs.createWriteStream(destPath);
+        res.on('data', (chunk) => {
+          downloadedBytes += chunk.length;
+          if (totalBytes > 0) {
+            const percent = Math.min(100, Math.floor((downloadedBytes * 100) / totalBytes));
+            if (percent !== lastPct) {
+              lastPct = percent;
+              onProgress({ percent, downloadedBytes, totalBytes });
+            }
+          }
+        });
+
+        res.pipe(out);
+        out.on('finish', () => {
+          out.close(() => resolve(destPath));
+        });
+        out.on('error', (err) => {
+          fs.unlink(destPath, () => reject(err));
+        });
+      }
+    );
+
+    req.on('error', (err) => reject(err));
+    req.setTimeout(30000, () => {
+      req.destroy(new Error('Download timed out. Check your internet connection and retry.'));
+    });
+  });
+}
 
 function startStaticDistServer(distDir) {
   return new Promise((resolve, reject) => {
@@ -53,7 +145,6 @@ function startStaticDistServer(distDir) {
       fs.createReadStream(filePath).pipe(res);
     });
 
-    // Try fixed localhost port first so localStorage & Firebase Auth origin stay stable across launches
     server.on('error', (err) => {
       if (err.code === 'EADDRINUSE') {
         server.listen(0, '127.0.0.1', () => {
@@ -150,6 +241,80 @@ async function createMainWindow() {
 // IPC: Direct LAN TCP/UDP ZKTeco biometric sync
 ipcMain.handle('zk:sync', async (_event, { ip, port }) => {
   return syncZKTecoDeviceNode(ip, port, 9000, 0);
+});
+
+// IPC: In-App Windows EXE Self-Update (downloads, replaces portable EXE, relaunches automatically)
+ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
+  if (!isAllowedUpdateUrl(downloadUrl)) {
+    throw new Error('Only official GitHub Releases HTTPS URLs are allowed for auto-update.');
+  }
+
+  const tempDir = app.getPath('temp');
+  const downloadedExe = path.join(tempDir, `TMS-Ultimate-update-${Date.now()}.exe`);
+
+  await downloadFileWithProgress(downloadUrl, downloadedExe, (prog) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('app:updateProgress', prog);
+    }
+  });
+
+  // Verify downloaded binary is a real Windows PE executable ("MZ" header + > 5 MB)
+  const stat = fs.statSync(downloadedExe);
+  const header = Buffer.alloc(2);
+  const fd = fs.openSync(downloadedExe, 'r');
+  try {
+    fs.readSync(fd, header, 0, 2, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (stat.size < 5 * 1024 * 1024 || header.toString('ascii') !== 'MZ') {
+    fs.unlinkSync(downloadedExe);
+    throw new Error('Downloaded update file is incomplete or invalid. Please retry.');
+  }
+
+  // electron-builder sets PORTABLE_EXECUTABLE_FILE to the exact path of the user's running .exe
+  const currentExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  if (process.platform === 'win32' && currentExe.toLowerCase().endsWith('.exe')) {
+    const batPath = path.join(tempDir, `tms-self-update-${Date.now()}.cmd`);
+    const batContent = [
+      '@echo off',
+      'timeout /t 2 /nobreak > nul',
+      ':retry',
+      `move /y "${downloadedExe}" "${currentExe}" > nul 2>&1`,
+      'if errorlevel 1 (',
+      '  timeout /t 1 /nobreak > nul',
+      '  goto retry',
+      ')',
+      `start "" "${currentExe}"`,
+      'del "%~f0"',
+    ].join('\r\n');
+
+    fs.writeFileSync(batPath, batContent, 'utf8');
+    const child = spawn('cmd.exe', ['/c', batPath], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+
+    setTimeout(() => {
+      app.quit();
+    }, 350);
+
+    return {
+      ok: true,
+      restarting: true,
+      message: 'Update downloaded. Restarting TMS Ultimate with the latest version...',
+    };
+  }
+
+  // Fallback for non-portable execution: launch downloaded EXE directly
+  await shell.openPath(downloadedExe);
+  return {
+    ok: true,
+    restarting: false,
+    message: 'Update downloaded and launched.',
+  };
 });
 
 // IPC: Save Excel/PDF/JSON directly to Windows Downloads\TMS_Ultimate\

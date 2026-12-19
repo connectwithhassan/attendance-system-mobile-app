@@ -11,4 +11,10 @@ contextBridge.exposeInMainWorld('tmsDesktop', {
   openFile: (filePath) => ipcRenderer.invoke('file:open', { filePath }),
   showInFolder: (filePath) => ipcRenderer.invoke('file:showInFolder', { filePath }),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', { url }),
+  installUpdate: (downloadUrl) => ipcRenderer.invoke('app:installUpdate', { downloadUrl }),
+  onUpdateProgress: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('app:updateProgress', handler);
+    return () => ipcRenderer.removeListener('app:updateProgress', handler);
+  },
 });

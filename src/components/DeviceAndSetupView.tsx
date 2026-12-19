@@ -36,12 +36,17 @@ interface DeviceAndSetupViewProps {
     currentVersion: string;
     currentBuild: number;
     isWindows: boolean;
+    canSelfUpdate: boolean;
     repo: string;
     setRepo: (next: string) => void;
     status: UpdateCheckStatus;
     updateInfo: AppUpdateInfo | null;
     error: string | null;
+    installing: boolean;
+    downloadPercent: number;
+    installMessage: string | null;
     checkForUpdate: (explicitRepo?: string) => Promise<void>;
+    installUpdateNow: () => Promise<void>;
   };
   onUpdatePolicy: (patch: Partial<PayrollPolicy>) => void;
   onDeviceSyncSuccess: (users: ZkDeviceUser[], punches: ZkDevicePunch[]) => void;
@@ -632,46 +637,90 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
         </div>
 
         {updater.updateInfo && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <a
-              href={updater.updateInfo.exeUrl}
-              onClick={(e) => {
-                if (isWindowsDesktop && window.tmsDesktop && updater.updateInfo) {
-                  e.preventDefault();
-                  void window.tmsDesktop.openExternal(updater.updateInfo.exeUrl);
-                }
-              }}
-              download
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-medium text-white hover:bg-teal-800 whitespace-nowrap"
-            >
-              <Monitor className="h-4 w-4" />
-              <span>Download Windows EXE v{updater.updateInfo.latestVersion}</span>
-            </a>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {updater.canSelfUpdate && (
+                <button
+                  type="button"
+                  onClick={() => void updater.installUpdateNow()}
+                  disabled={updater.installing}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  {updater.installing ? (
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  <span>
+                    {updater.installing
+                      ? `Downloading ${updater.downloadPercent}%...`
+                      : isWindowsDesktop
+                        ? `Install v${updater.updateInfo.latestVersion} & Restart`
+                        : `Install APK v${updater.updateInfo.latestVersion} In-App`}
+                  </span>
+                </button>
+              )}
 
-            <a
-              href={updater.updateInfo.apkUrl}
-              onClick={(e) => {
-                if (isWindowsDesktop && window.tmsDesktop && updater.updateInfo) {
-                  e.preventDefault();
-                  void window.tmsDesktop.openExternal(updater.updateInfo.apkUrl);
-                }
-              }}
-              download
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-            >
-              <Download className="h-4 w-4 text-teal-700" />
-              <span>Download Android APK v{updater.updateInfo.latestVersion}</span>
-            </a>
+              <a
+                href={updater.updateInfo.exeUrl}
+                onClick={(e) => {
+                  if (isWindowsDesktop && window.tmsDesktop && updater.updateInfo) {
+                    e.preventDefault();
+                    void window.tmsDesktop.openExternal(updater.updateInfo.exeUrl);
+                  }
+                }}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Monitor className="h-4 w-4 text-teal-700" />
+                <span>Windows EXE v{updater.updateInfo.latestVersion}</span>
+              </a>
+
+              <a
+                href={updater.updateInfo.apkUrl}
+                onClick={(e) => {
+                  if (isWindowsDesktop && window.tmsDesktop && updater.updateInfo) {
+                    e.preventDefault();
+                    void window.tmsDesktop.openExternal(updater.updateInfo.apkUrl);
+                  }
+                }}
+                download
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Download className="h-4 w-4 text-teal-700" />
+                <span>Android APK v{updater.updateInfo.latestVersion}</span>
+              </a>
+            </div>
+
+            {updater.installing && (
+              <div className="space-y-1.5">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="h-full bg-teal-700 transition-all duration-200"
+                    style={{ width: `${Math.max(4, updater.downloadPercent)}%` }}
+                  />
+                </div>
+                <p className="font-mono text-xs text-slate-600 tabular-nums">
+                  {updater.downloadPercent}% downloaded inside app
+                </p>
+              </div>
+            )}
+
+            {updater.installMessage && !updater.installing && (
+              <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs text-teal-900">
+                {updater.installMessage}
+              </div>
+            )}
           </div>
         )}
 
-        {updater.status === 'available' && updater.updateInfo && (
+        {updater.status === 'available' && updater.updateInfo && !updater.installMessage && (
           <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs text-teal-900">
-            New {updater.updateInfo.platformLabel} <strong>v{updater.updateInfo.latestVersion}</strong> is ready on GitHub Releases. Your local &amp; cloud-synced payroll data stays preserved.
+            New {updater.updateInfo.platformLabel} <strong>v{updater.updateInfo.latestVersion}</strong> is ready. Tap Install above to download and update directly inside the app.
           </div>
         )}
 

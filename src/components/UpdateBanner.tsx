@@ -1,27 +1,30 @@
 import React from 'react';
-import { Download, X } from 'lucide-react';
+import { Download, RefreshCw, X } from 'lucide-react';
 import type { AppUpdateInfo } from '../hooks/useAppUpdater';
 import { isRunningInsideWindowsExe } from '../native/zktecoBridge';
 
 interface UpdateBannerProps {
   currentVersion: string;
   updateInfo: AppUpdateInfo;
+  canSelfUpdate: boolean;
+  installing: boolean;
+  downloadPercent: number;
+  installMessage: string | null;
+  onInstallNow: () => void;
   onDismiss: () => void;
 }
 
 export const UpdateBanner: React.FC<UpdateBannerProps> = ({
   currentVersion,
   updateInfo,
+  canSelfUpdate,
+  installing,
+  downloadPercent,
+  installMessage,
+  onInstallNow,
   onDismiss,
 }) => {
   const isWindows = isRunningInsideWindowsExe();
-
-  const handleWindowsDownload = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (isWindows && window.tmsDesktop) {
-      e.preventDefault();
-      void window.tmsDesktop.openExternal(updateInfo.downloadUrl);
-    }
-  };
 
   return (
     <div
@@ -34,27 +37,61 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
           <span className="font-semibold">Update v{updateInfo.latestVersion} available</span>
           <span className="mx-1.5 text-teal-700" aria-hidden="true">·</span>
           <span className="text-teal-800">
-            Installed v{currentVersion} — download the latest {updateInfo.platformLabel} while keeping your payroll data synced.
+            {installing
+              ? `Downloading in-app update (${downloadPercent}%)...`
+              : installMessage ||
+                `Installed v${currentVersion} — install directly inside the app while keeping all payroll data.`}
           </span>
+
+          {installing && (
+            <div className="mt-1.5 h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-teal-200">
+              <div
+                className="h-full bg-teal-700 transition-all duration-200"
+                style={{ width: `${Math.max(4, downloadPercent)}%` }}
+              />
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <a
-            href={updateInfo.downloadUrl}
-            onClick={handleWindowsDownload}
-            download
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5 shrink-0" />
-            <span>Update {isWindows ? 'EXE' : 'APK'}</span>
-          </a>
+          {canSelfUpdate ? (
+            <button
+              type="button"
+              onClick={onInstallNow}
+              disabled={installing}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+            >
+              {installing ? (
+                <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>
+                {installing
+                  ? `${downloadPercent}%`
+                  : isWindows
+                    ? 'Update & Restart'
+                    : 'Update Now'}
+              </span>
+            </button>
+          ) : (
+            <a
+              href={updateInfo.downloadUrl}
+              download
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" />
+              <span>Download v{updateInfo.latestVersion}</span>
+            </a>
+          )}
           <button
             type="button"
             onClick={onDismiss}
+            disabled={installing}
             aria-label="Dismiss update banner"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-teal-800 hover:bg-teal-100 cursor-pointer"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-teal-800 hover:bg-teal-100 disabled:opacity-40 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>

@@ -735,6 +735,11 @@ export default function App() {
             <UpdateBanner
               currentVersion={updater.currentVersion}
               updateInfo={updater.updateInfo}
+              canSelfUpdate={updater.canSelfUpdate}
+              installing={updater.installing}
+              downloadPercent={updater.downloadPercent}
+              installMessage={updater.installMessage}
+              onInstallNow={() => void updater.installUpdateNow()}
               onDismiss={updater.dismissBanner}
             />
           )}

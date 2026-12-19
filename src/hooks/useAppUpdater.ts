@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isRunningInsideWindowsExe } from '../native/zktecoBridge';
+import {
+  runInAppSelfUpdate,
+  supportsInAppSelfUpdate,
+} from '../native/appUpdaterBridge';
 
 const REPO_STORAGE_KEY = 'tms_ultimate_github_repo';
 
@@ -70,7 +74,12 @@ export function useAppUpdater() {
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
 
+  const [installing, setInstalling] = useState(false);
+  const [downloadPercent, setDownloadPercent] = useState<number>(0);
+  const [installMessage, setInstallMessage] = useState<string | null>(null);
+
   const isWindows = isRunningInsideWindowsExe();
+  const canSelfUpdate = supportsInAppSelfUpdate();
 
   const setRepo = useCallback((next: string) => {
     const clean = sanitizeRepoSlug(next);
@@ -106,7 +115,7 @@ export function useAppUpdater() {
         if (res.status === 404) {
           setStatus('error');
           setError(
-            'No GitHub Release found yet. Push to main so GitHub Actions builds and publishes the APK & EXE release.'
+            'No public GitHub Release found yet. Ensure the repository is Public and push to main to build the APK & EXE release.'
           );
           return;
         }
@@ -172,12 +181,43 @@ export function useAppUpdater() {
         setError(
           err instanceof Error
             ? `Could not check GitHub Releases (${err.message}).`
-            : 'Could not reach GitHub Releases. Verify internet connection and repository access.'
+            : 'Could not reach GitHub Releases. Verify internet connection and public repository access.'
         );
       }
     },
     [repo, isWindows]
   );
+
+  const installUpdateNow = useCallback(async () => {
+    if (!updateInfo || installing) return;
+    setInstalling(true);
+    setDownloadPercent(0);
+    setError(null);
+    setInstallMessage(
+      isWindows
+        ? 'Downloading latest Windows update inside app...'
+        : 'Downloading latest Android APK inside app...'
+    );
+
+    try {
+      const res = await runInAppSelfUpdate(updateInfo.downloadUrl, (prog) => {
+        setDownloadPercent(prog.percent);
+      });
+      setInstallMessage(res.message);
+      if (res.ok && !res.restarting) {
+        setDownloadPercent(100);
+      }
+    } catch (err) {
+      setInstallMessage(null);
+      setError(
+        err instanceof Error
+          ? `In-app update failed: ${err.message}`
+          : 'In-app update failed. Try again or download manually from GitHub Releases.'
+      );
+    } finally {
+      setInstalling(false);
+    }
+  }, [updateInfo, installing, isWindows]);
 
   // Automatic background update check on launch when repository is configured
   useEffect(() => {
@@ -193,13 +233,18 @@ export function useAppUpdater() {
     currentVersion: APP_VERSION,
     currentBuild: APP_BUILD,
     isWindows,
+    canSelfUpdate,
     repo,
     setRepo,
     status,
     updateInfo,
     error,
     lastCheckedAt,
+    installing,
+    downloadPercent,
+    installMessage,
     checkForUpdate,
+    installUpdateNow,
     bannerDismissed,
     dismissBanner: () => setBannerDismissed(true),
   };

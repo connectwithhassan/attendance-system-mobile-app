@@ -39,6 +39,14 @@ export interface TmsDesktopBridge {
   openFile: (filePath: string) => Promise<void>;
   showInFolder: (filePath: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
+  installUpdate: (downloadUrl: string) => Promise<{
+    ok: boolean;
+    restarting?: boolean;
+    message: string;
+  }>;
+  onUpdateProgress: (
+    callback: (progress: { percent: number; downloadedBytes: number; totalBytes: number }) => void
+  ) => () => void;
 }
 
 declare global {
