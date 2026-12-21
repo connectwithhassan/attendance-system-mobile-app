@@ -27,6 +27,8 @@ export interface NativeUpdateCheckResponse {
     version?: string;
     build?: number;
     tag?: string;
+    apkReady?: boolean;
+    windowsReady?: boolean;
     apkUrl?: string;
     latestApkUrl?: string;
     exeUrl?: string;

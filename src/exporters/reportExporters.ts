@@ -148,7 +148,11 @@ export async function exportAttendanceExcel(
   XLSX.utils.book_append_sheet(wb, dailySheet, 'Daily Logs');
 
   const safeCompany = policy.companyName.replace(/[^a-z0-9]+/gi, '_').slice(0, 24);
-  const filename = `${safeCompany}_Attendance_${month}.xlsx`;
+  const singleEmpSlug =
+    reports.length === 1
+      ? `_${reports[0].employee.name.replace(/[^a-z0-9]+/gi, '_').slice(0, 24)}`
+      : '';
+  const filename = `${safeCompany}${singleEmpSlug}_Attendance_${month}.xlsx`;
   const base64 = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' }) as string;
   return saveExportedFile(filename, XLSX_MIME, base64);
 }
@@ -273,96 +277,131 @@ export async function exportAttendancePdf(
     typeof policy.companyLogoDataUrl === 'string' &&
     policy.companyLogoDataUrl.startsWith('data:image/png;base64,');
 
-  // Page 1 Header
-  doc.setFillColor(surfaceRgb[0], surfaceRgb[1], surfaceRgb[2]);
-  doc.rect(0, 0, 297, 22, 'F');
-  let titleX = 14;
-  if (hasPngLogo && policy.companyLogoDataUrl) {
-    try {
-      doc.setFillColor(255, 255, 255);
-      doc.roundedRect(12, 4, 14, 14, 1.5, 1.5, 'F');
-      doc.addImage(policy.companyLogoDataUrl, 'PNG', 13, 5, 12, 12);
-      titleX = 30;
-    } catch {
-      titleX = 14;
+  const isSingleEmployee = reports.length === 1;
+
+  // Page 1 Summary Table (only when exporting multiple employees)
+  if (!isSingleEmployee) {
+    doc.setFillColor(surfaceRgb[0], surfaceRgb[1], surfaceRgb[2]);
+    doc.rect(0, 0, 297, 22, 'F');
+    let titleX = 14;
+    if (hasPngLogo && policy.companyLogoDataUrl) {
+      try {
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(12, 4, 14, 14, 1.5, 1.5, 'F');
+        doc.addImage(policy.companyLogoDataUrl, 'PNG', 13, 5, 12, 12);
+        titleX = 30;
+      } catch {
+        titleX = 14;
+      }
     }
+    doc.setTextColor(248, 250, 252);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    doc.text(`${policy.companyName} — Attendance Summary Report`, titleX, 10);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(203, 213, 225);
+    doc.text(`Period: ${periodLabel}   |   Employees: ${reports.length}   |   Sorted by User ID`, titleX, 17);
+
+    autoTable(doc, {
+      startY: 28,
+      head: [[
+        'ID',
+        'Employee Name',
+        'Department',
+        'Shift',
+        'Offs',
+        'Work Days',
+        'Allowed Hrs',
+        'Work Hrs',
+        'Att. %',
+        'Diff Hrs',
+        'Present',
+        'Miss Out',
+        'WFH/Lv',
+        'Absents',
+      ]],
+      body: reports.map((r) => [
+        String(r.employee.userId),
+        r.employee.name,
+        r.employee.department,
+        `${r.employee.shiftHours}h`,
+        String(r.policyWeeklyOffs),
+        String(r.workingDays),
+        r.allowedHours.toFixed(2),
+        r.finalWorkHours.toFixed(2),
+        `${r.attendancePct.toFixed(1)}%`,
+        `${r.hoursDiff >= 0 ? '+' : ''}${r.hoursDiff.toFixed(2)}`,
+        String(r.presentDays),
+        String(r.missingOutDays),
+        String(r.wfhDays + r.paidLeaveDays),
+        String(r.absentDays),
+      ]),
+      styles: { fontSize: 8.5, cellPadding: 2.5, textColor: [30, 41, 59] },
+      headStyles: { fillColor: primaryRgb, textColor: [255, 255, 255], fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: {
+        0: { halign: 'right', cellWidth: 11 },
+        3: { halign: 'right' },
+        4: { halign: 'center' },
+        5: { halign: 'right' },
+        6: { halign: 'right' },
+        7: { halign: 'right' },
+        8: { halign: 'right' },
+        9: { halign: 'right' },
+        10: { halign: 'right' },
+        11: { halign: 'right' },
+        12: { halign: 'right' },
+        13: { halign: 'right' },
+      },
+      margin: { left: 12, right: 12 },
+    });
   }
-  doc.setTextColor(248, 250, 252);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text(`${policy.companyName} — Attendance Summary Report`, titleX, 10);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(203, 213, 225);
-  doc.text(`Period: ${periodLabel}   |   Employees: ${reports.length}   |   Sorted by User ID`, titleX, 17);
 
-  autoTable(doc, {
-    startY: 28,
-    head: [[
-      'ID',
-      'Employee Name',
-      'Department',
-      'Shift',
-      'Offs',
-      'Work Days',
-      'Allowed Hrs',
-      'Work Hrs',
-      'Att. %',
-      'Diff Hrs',
-      'Present',
-      'Miss Out',
-      'WFH/Lv',
-      'Absents',
-    ]],
-    body: reports.map((r) => [
-      String(r.employee.userId),
-      r.employee.name,
-      r.employee.department,
-      `${r.employee.shiftHours}h`,
-      String(r.policyWeeklyOffs),
-      String(r.workingDays),
-      r.allowedHours.toFixed(2),
-      r.finalWorkHours.toFixed(2),
-      `${r.attendancePct.toFixed(1)}%`,
-      `${r.hoursDiff >= 0 ? '+' : ''}${r.hoursDiff.toFixed(2)}`,
-      String(r.presentDays),
-      String(r.missingOutDays),
-      String(r.wfhDays + r.paidLeaveDays),
-      String(r.absentDays),
-    ]),
-    styles: { fontSize: 8.5, cellPadding: 2.5, textColor: [30, 41, 59] },
-    headStyles: { fillColor: primaryRgb, textColor: [255, 255, 255], fontStyle: 'bold' },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: {
-      0: { halign: 'right', cellWidth: 11 },
-      3: { halign: 'right' },
-      4: { halign: 'center' },
-      5: { halign: 'right' },
-      6: { halign: 'right' },
-      7: { halign: 'right' },
-      8: { halign: 'right' },
-      9: { halign: 'right' },
-      10: { halign: 'right' },
-      11: { halign: 'right' },
-      12: { halign: 'right' },
-      13: { halign: 'right' },
-    },
-    margin: { left: 12, right: 12 },
-  });
+  // Dedicated single page per employee (all days of the month on 1 page)
+  reports.forEach((r, idx) => {
+    if (!isSingleEmployee || idx > 0) {
+      doc.addPage('a4', 'landscape');
+    }
+    doc.setFillColor(surfaceRgb[0], surfaceRgb[1], surfaceRgb[2]);
+    doc.rect(0, 0, 297, 19, 'F');
 
-  // Subsequent pages: Complete Daily Logs
-  doc.addPage('a4', 'landscape');
-  doc.setFillColor(surfaceRgb[0], surfaceRgb[1], surfaceRgb[2]);
-  doc.rect(0, 0, 297, 18, 'F');
-  doc.setTextColor(248, 250, 252);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.text(`Complete Daily Attendance Logs — ${periodLabel}`, 14, 11.5);
+    let empHeaderX = 12;
+    if (hasPngLogo && policy.companyLogoDataUrl) {
+      try {
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(10, 3.5, 12, 12, 1.5, 1.5, 'F');
+        doc.addImage(policy.companyLogoDataUrl, 'PNG', 11, 4.5, 10, 10);
+        empHeaderX = 25;
+      } catch {
+        empHeaderX = 12;
+      }
+    }
 
-  const allDailyBody = reports.flatMap((r) =>
-    r.dailyLogs.map((log) => [
-      String(log.userId),
-      log.employeeName,
+    const deptMeta = [r.employee.department, r.employee.designation].filter(Boolean).join(' · ');
+    doc.setTextColor(248, 250, 252);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11.5);
+    doc.text(
+      `#${r.employee.userId}  ${r.employee.name}${deptMeta ? `  (${deptMeta})` : ''}`,
+      empHeaderX,
+      8.5
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(226, 232, 240);
+    doc.text(periodLabel.toUpperCase(), 287, 8.5, { align: 'right' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(203, 213, 225);
+    doc.text(
+      `Shift: ${r.employee.shiftHours}h   |   Allowed: ${r.allowedHours.toFixed(2)}h   |   Work: ${r.finalWorkHours.toFixed(2)}h (${r.attendancePct.toFixed(1)}%)   |   Present: ${r.presentDays}   |   Miss Out: ${r.missingOutDays}   |   WFH/Lv: ${r.wfhDays + r.paidLeaveDays}   |   Absent: ${r.absentDays}`,
+      empHeaderX,
+      14.8
+    );
+
+    const employeeBody = r.dailyLogs.map((log) => [
       log.date,
       log.dayShort,
       log.status,
@@ -374,44 +413,74 @@ export async function exportAttendancePdf(
       log.out3 || '—',
       log.finalHours.toFixed(2),
       log.remarks || '',
-    ])
-  );
+    ]);
 
-  autoTable(doc, {
-    startY: 23,
-    head: [[
-      'ID',
-      'Employee',
-      'Date',
-      'Day',
-      'Status',
-      'In 1',
-      'Out 1',
-      'In 2',
-      'Out 2',
-      'In 3',
-      'Out 3',
-      'Final Hrs',
-      'Remarks',
-    ]],
-    body: allDailyBody,
-    styles: { fontSize: 7.5, cellPadding: 1.8, textColor: [30, 41, 59] },
-    headStyles: { fillColor: surfaceRgb, textColor: [255, 255, 255], fontStyle: 'bold' },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    didParseCell: (data) => {
-      if (data.section === 'body' && data.column.index === 4) {
-        const val = String(data.cell.raw ?? '');
-        if (val === 'Missing Out') {
-          data.cell.styles.textColor = [180, 83, 9];
-          data.cell.styles.fontStyle = 'bold';
-        } else if (val === 'Absent' || val === 'Unpaid Leave') {
-          data.cell.styles.textColor = [185, 28, 28];
-        } else if (val.startsWith('Present')) {
-          data.cell.styles.textColor = [21, 128, 61];
+    autoTable(doc, {
+      startY: 22,
+      head: [[
+        'Date',
+        'Day',
+        'Status',
+        'In 1',
+        'Out 1',
+        'In 2',
+        'Out 2',
+        'In 3',
+        'Out 3',
+        'Final Hrs',
+        'Remarks',
+      ]],
+      body: employeeBody,
+      foot: [[
+        'TOTAL',
+        `${r.dailyLogs.length}d`,
+        `Present ${r.presentDays} · Absent ${r.absentDays}`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        r.finalWorkHours.toFixed(2),
+        `Allowed: ${r.allowedHours.toFixed(2)}h  |  Diff: ${r.hoursDiff >= 0 ? '+' : ''}${r.hoursDiff.toFixed(2)}h  |  Attendance: ${r.attendancePct.toFixed(1)}%`,
+      ]],
+      styles: {
+        fontSize: 7.3,
+        cellPadding: { top: 1.0, bottom: 1.0, left: 2, right: 2 },
+        textColor: [30, 41, 59],
+        overflow: 'ellipsize',
+      },
+      headStyles: { fillColor: primaryRgb, textColor: [255, 255, 255], fontStyle: 'bold' },
+      footStyles: { fillColor: surfaceRgb, textColor: [255, 255, 255], fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: {
+        0: { cellWidth: 22 },
+        1: { cellWidth: 11, halign: 'center' },
+        2: { cellWidth: 34 },
+        3: { cellWidth: 14, halign: 'center' },
+        4: { cellWidth: 14, halign: 'center' },
+        5: { cellWidth: 14, halign: 'center' },
+        6: { cellWidth: 14, halign: 'center' },
+        7: { cellWidth: 14, halign: 'center' },
+        8: { cellWidth: 14, halign: 'center' },
+        9: { cellWidth: 17, halign: 'right', fontStyle: 'bold' },
+        10: { cellWidth: 109 },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.column.index === 2) {
+          const val = String(data.cell.raw ?? '');
+          if (val === 'Missing Out') {
+            data.cell.styles.textColor = [180, 83, 9];
+            data.cell.styles.fontStyle = 'bold';
+          } else if (val === 'Absent' || val === 'Unpaid Leave') {
+            data.cell.styles.textColor = [185, 28, 28];
+          } else if (val.startsWith('Present')) {
+            data.cell.styles.textColor = [21, 128, 61];
+          }
         }
-      }
-    },
-    margin: { left: 10, right: 10 },
+      },
+      margin: { left: 10, right: 10, bottom: 9 },
+    });
   });
 
   // Page numbers
@@ -426,7 +495,11 @@ export async function exportAttendancePdf(
   }
 
   const safeCompany = policy.companyName.replace(/[^a-z0-9]+/gi, '_').slice(0, 24);
-  const filename = `${safeCompany}_Attendance_${month}.pdf`;
+  const singleEmpSlug =
+    reports.length === 1
+      ? `_${reports[0].employee.name.replace(/[^a-z0-9]+/gi, '_').slice(0, 24)}`
+      : '';
+  const filename = `${safeCompany}${singleEmpSlug}_Attendance_${month}.pdf`;
   return saveExportedFile(filename, PDF_MIME, pdfToBase64(doc));
 }
 

@@ -9,10 +9,22 @@ interface UpdateBannerProps {
   canSelfUpdate: boolean;
   installing: boolean;
   downloadPercent: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
   installMessage: string | null;
   error?: string | null;
   onInstallNow: () => void;
   onDismiss: () => void;
+}
+
+function formatMbProgress(downloadedBytes?: number, totalBytes?: number): string {
+  if (!downloadedBytes || downloadedBytes <= 0) return '';
+  const dlMb = (downloadedBytes / 1048576).toFixed(1);
+  if (totalBytes && totalBytes > 0) {
+    const totMb = (totalBytes / 1048576).toFixed(1);
+    return ` · ${dlMb} / ${totMb} MB`;
+  }
+  return ` · ${dlMb} MB`;
 }
 
 export const UpdateBanner: React.FC<UpdateBannerProps> = ({
@@ -21,12 +33,15 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
   canSelfUpdate,
   installing,
   downloadPercent,
+  downloadedBytes,
+  totalBytes,
   installMessage,
   error,
   onInstallNow,
   onDismiss,
 }) => {
   const isWindows = isRunningInsideWindowsExe();
+  const mbSuffix = formatMbProgress(downloadedBytes, totalBytes);
 
   return (
     <div
@@ -40,7 +55,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({
           <span className="mx-1.5 text-teal-700" aria-hidden="true">·</span>
           <span className="text-teal-800">
             {installing
-              ? `Downloading in-app update (${downloadPercent}%)...`
+              ? `Downloading in-app update (${downloadPercent}%${mbSuffix})...`
               : installMessage ||
                 `Installed v${currentVersion} — install directly inside the app while keeping all payroll data.`}
           </span>

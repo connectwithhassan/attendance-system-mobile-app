@@ -5,8 +5,8 @@ import type { ComputedDailyLog, ComputedEmployeeReport } from '../types';
 interface AttendanceViewProps {
   reports: ComputedEmployeeReport[];
   onSelectLog: (log: ComputedDailyLog) => void;
-  onExportExcel: () => void;
-  onExportPdf: () => void;
+  onExportExcel: (targetReports?: ComputedEmployeeReport[]) => void;
+  onExportPdf: (targetReports?: ComputedEmployeeReport[]) => void;
 }
 
 type LogFilter = 'all' | 'missing' | 'multiple' | 'leave' | 'absent';
@@ -42,10 +42,29 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [employeeFilter, setEmployeeFilter] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
 
+  const effectiveEmployeeFilter = useMemo(() => {
+    if (employeeFilter === 'all') return 'all';
+    return reports.some((r) => String(r.employee.userId) === employeeFilter)
+      ? employeeFilter
+      : 'all';
+  }, [reports, employeeFilter]);
+
+  const filteredReports = useMemo(
+    () =>
+      reports.filter(
+        (r) =>
+          effectiveEmployeeFilter === 'all' ||
+          String(r.employee.userId) === effectiveEmployeeFilter
+      ),
+    [reports, effectiveEmployeeFilter]
+  );
+
+  const selectedEmployee =
+    effectiveEmployeeFilter !== 'all' ? filteredReports[0]?.employee ?? null : null;
+
   const filteredLogs = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return reports
-      .filter((r) => employeeFilter === 'all' || String(r.employee.userId) === employeeFilter)
+    return filteredReports
       .flatMap((r) => r.dailyLogs)
       .filter((log) => {
         if (statusFilter === 'missing' && log.status !== 'Missing Out') return false;
@@ -68,7 +87,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         }
         return true;
       });
-  }, [reports, employeeFilter, statusFilter, search]);
+  }, [filteredReports, statusFilter, search]);
 
   return (
     <div className="space-y-5">
@@ -102,19 +121,23 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onExportExcel}
+            onClick={() => onExportExcel(filteredReports)}
             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
           >
             <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-            <span>Excel (.xlsx)</span>
+            <span>
+              {selectedEmployee ? `Excel (#${selectedEmployee.userId})` : 'Excel (.xlsx)'}
+            </span>
           </button>
           <button
             type="button"
-            onClick={onExportPdf}
+            onClick={() => onExportPdf(filteredReports)}
             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap cursor-pointer"
           >
             <FileText className="h-4 w-4" />
-            <span>Landscape PDF</span>
+            <span>
+              {selectedEmployee ? `PDF (#${selectedEmployee.userId})` : 'Landscape PDF'}
+            </span>
           </button>
         </div>
       </div>
@@ -233,7 +256,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <select
                 aria-label="Filter by employee"
-                value={employeeFilter}
+                value={effectiveEmployeeFilter}
                 onChange={(e) => setEmployeeFilter(e.target.value)}
                 className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 focus:border-teal-600 focus:outline-none"
               >

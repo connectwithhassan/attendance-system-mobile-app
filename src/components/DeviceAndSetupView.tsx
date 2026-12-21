@@ -58,6 +58,8 @@ interface DeviceAndSetupViewProps {
     error: string | null;
     installing: boolean;
     downloadPercent: number;
+    downloadedBytes?: number;
+    totalBytes?: number;
     installMessage: string | null;
     checkForUpdate: (explicitRepo?: string) => Promise<void>;
     installUpdateNow: () => Promise<void>;
@@ -1036,6 +1038,11 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
                 </div>
                 <p className="font-mono text-xs text-slate-600 tabular-nums">
                   {updater.downloadPercent}% downloaded inside app
+                  {updater.downloadedBytes && updater.downloadedBytes > 0
+                    ? updater.totalBytes && updater.totalBytes > 0
+                      ? ` · ${(updater.downloadedBytes / 1048576).toFixed(1)} / ${(updater.totalBytes / 1048576).toFixed(1)} MB`
+                      : ` · ${(updater.downloadedBytes / 1048576).toFixed(1)} MB`
+                    : ''}
                 </p>
               </div>
             )}

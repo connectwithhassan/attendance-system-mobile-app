@@ -77,6 +77,8 @@ export function useAppUpdater() {
 
   const [installing, setInstalling] = useState(false);
   const [downloadPercent, setDownloadPercent] = useState<number>(0);
+  const [downloadedBytes, setDownloadedBytes] = useState<number>(0);
+  const [totalBytes, setTotalBytes] = useState<number>(0);
   const [installMessage, setInstallMessage] = useState<string | null>(null);
 
   const isWindows = isRunningInsideWindowsExe();
@@ -120,6 +122,8 @@ export function useAppUpdater() {
           version?: string;
           build?: number;
           tag?: string;
+          apkReady?: boolean;
+          windowsReady?: boolean;
           apkUrl?: string;
           latestApkUrl?: string;
           exeUrl?: string;
@@ -171,6 +175,14 @@ export function useAppUpdater() {
             manifest.exeUrl ||
             `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-Setup-latest.exe`;
           const hasUpdate = isRemoteNewer(latestVersion, latestBuild, APP_VERSION, APP_BUILD);
+
+          if (isWindows && hasUpdate && manifest.windowsReady === false) {
+            setStatus('error');
+            setError(
+              `Release v${latestVersion} is currently building the Windows Setup on GitHub Actions. Wait ~2 minutes and click Check for Update again.`
+            );
+            return;
+          }
 
           const info: AppUpdateInfo = {
             latestVersion,
@@ -273,6 +285,8 @@ export function useAppUpdater() {
     if (!updateInfo || installing) return;
     setInstalling(true);
     setDownloadPercent(0);
+    setDownloadedBytes(0);
+    setTotalBytes(0);
     setError(null);
     setInstallMessage(
       isWindows
@@ -283,6 +297,8 @@ export function useAppUpdater() {
     try {
       const res = await runInAppSelfUpdate(updateInfo.downloadUrl, (prog) => {
         setDownloadPercent(prog.percent);
+        setDownloadedBytes(prog.downloadedBytes || 0);
+        setTotalBytes(prog.totalBytes || 0);
       });
       setInstallMessage(res.message);
       if (res.ok && !res.restarting) {
@@ -335,6 +351,8 @@ export function useAppUpdater() {
     lastCheckedAt,
     installing,
     downloadPercent,
+    downloadedBytes,
+    totalBytes,
     installMessage,
     checkForUpdate,
     installUpdateNow,

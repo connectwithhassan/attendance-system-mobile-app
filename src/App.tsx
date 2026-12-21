@@ -169,26 +169,32 @@ export default function App() {
     }
   };
 
-  const handleExportAction = (kind: 'att_xlsx' | 'att_pdf' | 'pay_xlsx' | 'pay_pdf') => {
-    if (reports.length === 0) {
+  const handleExportAction = (
+    kind: 'att_xlsx' | 'att_pdf' | 'pay_xlsx' | 'pay_pdf',
+    targetReports?: ComputedEmployeeReport[]
+  ) => {
+    const activeReports = targetReports ?? reports;
+    if (activeReports.length === 0) {
       showToast('Add at least one employee before exporting reports.');
       return;
     }
+    const suffix =
+      activeReports.length === 1 ? ` — ${activeReports[0].employee.name}` : '';
     if (kind === 'att_xlsx') {
-      void runProtectedExport('Attendance Workbook (.xlsx)', () =>
-        exportAttendanceExcel(reports, store.policy, store.selectedMonth)
+      void runProtectedExport(`Attendance Workbook (.xlsx)${suffix}`, () =>
+        exportAttendanceExcel(activeReports, store.policy, store.selectedMonth)
       );
     } else if (kind === 'att_pdf') {
-      void runProtectedExport('Attendance Report (.pdf)', () =>
-        exportAttendancePdf(reports, store.policy, store.selectedMonth)
+      void runProtectedExport(`Attendance Report (.pdf)${suffix}`, () =>
+        exportAttendancePdf(activeReports, store.policy, store.selectedMonth)
       );
     } else if (kind === 'pay_xlsx') {
       void runProtectedExport('Payroll Sheet (.xlsx)', () =>
-        exportPayrollExcel(reports, store.policy, store.selectedMonth)
+        exportPayrollExcel(activeReports, store.policy, store.selectedMonth)
       );
     } else {
       void runProtectedExport('Individual Salary Slips (.pdf)', () =>
-        exportSalarySlipsPdf(reports, store.policy, store.selectedMonth)
+        exportSalarySlipsPdf(activeReports, store.policy, store.selectedMonth)
       );
     }
   };
@@ -762,6 +768,8 @@ export default function App() {
               canSelfUpdate={updater.canSelfUpdate}
               installing={updater.installing}
               downloadPercent={updater.downloadPercent}
+              downloadedBytes={updater.downloadedBytes}
+              totalBytes={updater.totalBytes}
               installMessage={updater.installMessage}
               error={updater.error}
               onInstallNow={() => void updater.installUpdateNow()}
@@ -788,8 +796,8 @@ export default function App() {
               <AttendanceView
                 reports={reports}
                 onSelectLog={(log) => setSelectedLog(log)}
-                onExportExcel={() => handleExportAction('att_xlsx')}
-                onExportPdf={() => handleExportAction('att_pdf')}
+                onExportExcel={(filtered) => handleExportAction('att_xlsx', filtered)}
+                onExportPdf={(filtered) => handleExportAction('att_pdf', filtered)}
               />
             )}
 

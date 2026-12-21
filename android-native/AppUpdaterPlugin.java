@@ -1,5 +1,6 @@
 package com.tmsultimate.payroll;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -128,29 +129,28 @@ public class AppUpdaterPlugin extends Plugin {
         executor.execute(() -> {
             try {
                 try {
-                    String apiJson = fetchJsonString(
-                        "https://api.github.com/repos/" + cleanRepo + "/releases/latest"
+                    String manifestJson = fetchJsonString(
+                        "https://github.com/" + cleanRepo + "/releases/latest/download/latest.json"
                     );
-                    JSObject res = new JSObject();
-                    res.put("source", "api");
-                    res.put("release", new JSObject(apiJson));
-                    call.resolve(res);
-                    return;
-                } catch (Exception apiErr) {
-                    try {
-                        String manifestJson = fetchJsonString(
-                            "https://github.com/" + cleanRepo + "/releases/latest/download/latest.json"
-                        );
+                    JSObject parsedManifest = new JSObject(manifestJson);
+                    if (parsedManifest.has("version")) {
                         JSObject res = new JSObject();
                         res.put("source", "manifest");
-                        res.put("manifest", new JSObject(manifestJson));
+                        res.put("manifest", parsedManifest);
                         call.resolve(res);
                         return;
-                    } catch (Exception manifestErr) {
-                        String msg = apiErr.getMessage() != null ? apiErr.getMessage() : "GitHub check failed.";
-                        call.reject(msg);
                     }
+                } catch (Exception ignored) {
+                    // Fall back to GitHub REST API
                 }
+
+                String apiJson = fetchJsonString(
+                    "https://api.github.com/repos/" + cleanRepo + "/releases/latest"
+                );
+                JSObject res = new JSObject();
+                res.put("source", "api");
+                res.put("release", new JSObject(apiJson));
+                call.resolve(res);
             } catch (Exception e) {
                 call.reject(e.getMessage() != null ? e.getMessage() : "Failed to check GitHub Releases.");
             }
@@ -191,65 +191,101 @@ public class AppUpdaterPlugin extends Plugin {
         }
 
         executor.execute(() -> {
-            HttpURLConnection conn = null;
+            File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) {
+                dir = ctx.getCacheDir();
+            }
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+            File apkFile = new File(dir, "TMS-Ultimate-update.apk");
+
+            Exception lastError = null;
+            boolean downloadedOk = false;
+
+            for (int attempt = 0; attempt < 2 && !downloadedOk; attempt++) {
+                HttpURLConnection conn = null;
+                try {
+                    if (apkFile.exists()) {
+                        apkFile.delete();
+                    }
+                    conn = openWithRedirects(downloadUrl, null, 45000);
+                    long totalBytes = conn.getContentLengthLong();
+                    long downloaded = 0;
+                    int lastPercent = -1;
+                    byte[] buf = new byte[16384];
+
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(apkFile)) {
+                        int read;
+                        while ((read = in.read(buf)) != -1) {
+                            out.write(buf, 0, read);
+                            downloaded += read;
+                            int pct;
+                            if (totalBytes > 0) {
+                                pct = (int) Math.min(100, (downloaded * 100L) / totalBytes);
+                            } else {
+                                pct = (int) Math.min(95, downloaded / (256 * 1024));
+                            }
+                            if (pct != lastPercent) {
+                                lastPercent = pct;
+                                JSObject prog = new JSObject();
+                                prog.put("percent", pct);
+                                prog.put("downloadedBytes", downloaded);
+                                prog.put("totalBytes", Math.max(totalBytes, 0L));
+                                notifyListeners("updateProgress", prog);
+                            }
+                        }
+                        out.flush();
+                    }
+
+                    if (totalBytes > 0 && downloaded < totalBytes) {
+                        throw new IOException("Incomplete APK download. Retrying...");
+                    }
+
+                    // Verify APK integrity (size >= 500 KB and valid ZIP/APK magic bytes 'PK')
+                    boolean validApk = apkFile.length() >= 500_000;
+                    if (validApk) {
+                        byte[] magic = new byte[2];
+                        try (FileInputStream fis = new FileInputStream(apkFile)) {
+                            int readMagic = fis.read(magic);
+                            validApk = (readMagic == 2 && magic[0] == 0x50 && magic[1] == 0x4B);
+                        }
+                    }
+                    if (!validApk) {
+                        apkFile.delete();
+                        throw new IOException("Downloaded APK file is incomplete or invalid. Verify the GitHub repo is Public and retry.");
+                    }
+
+                    downloadedOk = true;
+                } catch (Exception e) {
+                    lastError = e;
+                    if (apkFile.exists()) {
+                        apkFile.delete();
+                    }
+                    if (attempt == 0) {
+                        try {
+                            Thread.sleep(1500);
+                        } catch (InterruptedException ignored) {
+                        }
+                    }
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            }
+
+            if (!downloadedOk) {
+                call.reject(
+                    lastError != null && lastError.getMessage() != null
+                        ? lastError.getMessage()
+                        : "In-app APK update failed."
+                );
+                return;
+            }
+
             try {
-                conn = openWithRedirects(downloadUrl, null, 60000);
-
-                long totalBytes = conn.getContentLengthLong();
-                File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                if (dir == null) {
-                    dir = ctx.getCacheDir();
-                }
-                if (!dir.exists()) {
-                    dir.mkdirs();
-                }
-                File apkFile = new File(dir, "TMS-Ultimate-update.apk");
-                if (apkFile.exists()) {
-                    apkFile.delete();
-                }
-
-                long downloaded = 0;
-                int lastPercent = -1;
-                byte[] buf = new byte[16384];
-
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(apkFile)) {
-                    int read;
-                    while ((read = in.read(buf)) != -1) {
-                        out.write(buf, 0, read);
-                        downloaded += read;
-                        int pct;
-                        if (totalBytes > 0) {
-                            pct = (int) Math.min(100, (downloaded * 100L) / totalBytes);
-                        } else {
-                            pct = (int) Math.min(95, downloaded / (256 * 1024));
-                        }
-                        if (pct != lastPercent) {
-                            lastPercent = pct;
-                            JSObject prog = new JSObject();
-                            prog.put("percent", pct);
-                            prog.put("downloadedBytes", downloaded);
-                            prog.put("totalBytes", Math.max(totalBytes, 0L));
-                            notifyListeners("updateProgress", prog);
-                        }
-                    }
-                    out.flush();
-                }
-
-                // Verify APK integrity (size >= 500 KB and valid ZIP/APK magic bytes 'PK')
-                boolean validApk = apkFile.length() >= 500_000;
-                if (validApk) {
-                    byte[] magic = new byte[2];
-                    try (FileInputStream fis = new FileInputStream(apkFile)) {
-                        int readMagic = fis.read(magic);
-                        validApk = (readMagic == 2 && magic[0] == 0x50 && magic[1] == 0x4B);
-                    }
-                }
-                if (!validApk) {
-                    apkFile.delete();
-                    throw new IOException("Downloaded APK file is incomplete or invalid. Verify the GitHub repo is Public and retry.");
-                }
-
                 Uri apkUri = FileProvider.getUriForFile(
                     ctx,
                     ctx.getPackageName() + ".fileprovider",
@@ -260,7 +296,19 @@ public class AppUpdaterPlugin extends Plugin {
                 installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
                 installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(installIntent);
+
+                Activity activity = getActivity();
+                if (activity != null && !activity.isFinishing()) {
+                    activity.runOnUiThread(() -> {
+                        try {
+                            activity.startActivity(installIntent);
+                        } catch (Exception ex) {
+                            ctx.startActivity(installIntent);
+                        }
+                    });
+                } else {
+                    ctx.startActivity(installIntent);
+                }
 
                 JSObject done = new JSObject();
                 done.put("ok", true);
@@ -268,11 +316,7 @@ public class AppUpdaterPlugin extends Plugin {
                 done.put("message", "Update downloaded. Tap Update on the installer prompt to finish.");
                 call.resolve(done);
             } catch (Exception e) {
-                call.reject(e.getMessage() != null ? e.getMessage() : "In-app APK update failed.");
-            } finally {
-                if (conn != null) {
-                    conn.disconnect();
-                }
+                call.reject(e.getMessage() != null ? e.getMessage() : "Could not open Android Package Installer.");
             }
         });
     }

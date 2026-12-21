@@ -117,7 +117,7 @@ function fetchJsonNode(url, redirectCount = 0) {
   });
 }
 
-function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) {
+function downloadFileAttempt(url, destPath, onProgress, redirectCount = 0) {
   return new Promise((resolve, reject) => {
     if (redirectCount > 6) {
       reject(new Error('Too many redirects while downloading update.'));
@@ -128,9 +128,21 @@ function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) 
       return;
     }
 
+    let settled = false;
+    const fail = (err, outStream) => {
+      if (settled) return;
+      settled = true;
+      try {
+        if (outStream) outStream.destroy();
+      } catch {
+        // ignore
+      }
+      fs.unlink(destPath, () => reject(err));
+    };
+
     const req = https.get(
       url,
-      { headers: { 'User-Agent': 'TMS-Ultimate-Desktop-Updater' } },
+      { headers: { 'User-Agent': 'TMS-Ultimate-Desktop-Updater', 'Cache-Control': 'no-cache' } },
       (res) => {
         const status = res.statusCode || 0;
         if (
@@ -143,60 +155,109 @@ function downloadFileWithProgress(url, destPath, onProgress, redirectCount = 0) 
           const nextLoc = res.headers.location;
           res.resume();
           if (!nextLoc) {
-            reject(new Error('Redirect missing Location header.'));
+            fail(new Error('Redirect missing Location header.'));
             return;
           }
           const nextUrl = new URL(nextLoc, url).toString();
-          downloadFileWithProgress(nextUrl, destPath, onProgress, redirectCount + 1)
-            .then(resolve)
-            .catch(reject);
+          downloadFileAttempt(nextUrl, destPath, onProgress, redirectCount + 1)
+            .then((r) => {
+              if (!settled) {
+                settled = true;
+                resolve(r);
+              }
+            })
+            .catch((e) => fail(e));
           return;
         }
 
         if (status !== 200) {
           res.resume();
-          reject(new Error(`GitHub download failed with HTTP ${status}.`));
+          fail(new Error(`GitHub download failed with HTTP ${status}.`));
           return;
         }
 
         const totalBytes = Number(res.headers['content-length'] || '0') || 0;
         let downloadedBytes = 0;
         let lastPct = -1;
+        let lastEmitMs = 0;
 
         const out = fs.createWriteStream(destPath);
         res.on('data', (chunk) => {
           downloadedBytes += chunk.length;
+          const now = Date.now();
           if (totalBytes > 0) {
             const percent = Math.min(100, Math.floor((downloadedBytes * 100) / totalBytes));
-            if (percent !== lastPct) {
+            if (percent !== lastPct || now - lastEmitMs >= 350) {
               lastPct = percent;
+              lastEmitMs = now;
               onProgress({ percent, downloadedBytes, totalBytes });
             }
           } else {
             const pseudoPct = Math.min(95, Math.floor(downloadedBytes / (1024 * 1024)));
-            if (pseudoPct !== lastPct) {
+            if (pseudoPct !== lastPct || now - lastEmitMs >= 350) {
               lastPct = pseudoPct;
+              lastEmitMs = now;
               onProgress({ percent: pseudoPct, downloadedBytes, totalBytes: 0 });
             }
           }
         });
 
+        res.on('aborted', () => {
+          fail(new Error('Download interrupted before completion.'), out);
+        });
+        res.on('error', (err) => fail(err, out));
+        out.on('error', (err) => fail(err, out));
+
         res.pipe(out);
         out.on('finish', () => {
-          onProgress({ percent: 100, downloadedBytes, totalBytes: totalBytes || downloadedBytes });
-          out.close(() => resolve(destPath));
-        });
-        out.on('error', (err) => {
-          fs.unlink(destPath, () => reject(err));
+          if (settled) return;
+          if (!res.complete || (totalBytes > 0 && downloadedBytes < totalBytes)) {
+            fail(
+              new Error(
+                `Incomplete download (${Math.round(downloadedBytes / 1048576)}/${Math.round(
+                  totalBytes / 1048576
+                )} MB).`
+              ),
+              out
+            );
+            return;
+          }
+          onProgress({
+            percent: 100,
+            downloadedBytes,
+            totalBytes: totalBytes || downloadedBytes,
+          });
+          out.close(() => {
+            if (!settled) {
+              settled = true;
+              resolve({ destPath, downloadedBytes, totalBytes });
+            }
+          });
         });
       }
     );
 
-    req.on('error', (err) => reject(err));
-    req.setTimeout(120000, () => {
-      req.destroy(new Error('Download timed out. Check your internet connection and retry.'));
+    req.on('error', (err) => fail(err));
+    req.setTimeout(45000, () => {
+      req.destroy(new Error('Download stalled. Check your internet connection and retry.'));
     });
   });
+}
+
+async function downloadFileWithProgress(url, destPath, onProgress, maxRetries = 2) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await downloadFileAttempt(url, destPath, onProgress, 0);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxRetries) {
+        onProgress({ percent: 0, downloadedBytes: 0, totalBytes: 0 });
+        await new Promise((r) => setTimeout(r, 1800));
+      }
+    }
+  }
+  throw lastErr || new Error('Update download failed.');
 }
 
 function startStaticDistServer(distDir) {
@@ -445,7 +506,7 @@ ipcMain.handle('zk:sync', async (_event, { ip, port }) => {
   return syncZKTecoDeviceNode(ip, port, 9000, 0);
 });
 
-// IPC: Native GitHub Releases check (no CORS or browser cache issues, with latest.json fallback)
+// IPC: Native GitHub Releases check (prefers zero-rate-limit latest.json CDN, falls back to GitHub API)
 ipcMain.handle('app:checkUpdate', async (_event, { repo }) => {
   const cleanRepo = String(repo || '')
     .trim()
@@ -457,27 +518,27 @@ ipcMain.handle('app:checkUpdate', async (_event, { repo }) => {
   }
 
   try {
-    const release = await fetchJsonNode(
-      `https://api.github.com/repos/${cleanRepo}/releases/latest`
+    const manifest = await fetchJsonNode(
+      `https://github.com/${cleanRepo}/releases/latest/download/latest.json`
     );
-    return { source: 'api', release };
-  } catch (apiErr) {
-    try {
-      const manifest = await fetchJsonNode(
-        `https://github.com/${cleanRepo}/releases/latest/download/latest.json`
-      );
+    if (manifest && typeof manifest === 'object' && manifest.version) {
       return { source: 'manifest', manifest };
-    } catch {
-      throw apiErr;
     }
+  } catch {
+    // Fall back to GitHub Releases REST API
   }
+
+  const release = await fetchJsonNode(
+    `https://api.github.com/repos/${cleanRepo}/releases/latest`
+  );
+  return { source: 'api', release };
 });
 
 function psSingleQuote(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-// IPC: In-App Windows Setup Auto-Updater (runs downloaded NSIS Setup silently and relaunches app)
+// IPC: In-App Windows Setup Auto-Updater (runs downloaded NSIS Setup into exact install dir and relaunches app)
 ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   if (!isAllowedUpdateUrl(downloadUrl)) {
     throw new Error('Only official GitHub Releases HTTPS URLs are allowed for auto-update.');
@@ -486,7 +547,7 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   const tempDir = app.getPath('temp');
   const downloadedExe = path.join(tempDir, `TMS-Ultimate-Setup-update-${Date.now()}.exe`);
 
-  await downloadFileWithProgress(downloadUrl, downloadedExe, (prog) => {
+  const dl = await downloadFileWithProgress(downloadUrl, downloadedExe, (prog) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('app:updateProgress', prog);
     }
@@ -500,7 +561,11 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   } finally {
     fs.closeSync(fd);
   }
-  if (stat.size < 5 * 1024 * 1024 || header.toString('ascii') !== 'MZ') {
+  if (
+    stat.size < 5 * 1024 * 1024 ||
+    (dl.totalBytes > 0 && stat.size < dl.totalBytes) ||
+    header.toString('ascii') !== 'MZ'
+  ) {
     fs.unlinkSync(downloadedExe);
     throw new Error('Downloaded setup file is incomplete or invalid. Please retry.');
   }
@@ -508,42 +573,56 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   if (process.platform === 'win32') {
     const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
     const installedExe = process.execPath;
-    const exeBaseName = path.basename(installedExe, '.exe');
+    const installDir = path.dirname(installedExe);
     const ps1Path = path.join(tempDir, `tms-nsis-update-${Date.now()}.ps1`);
+    const logPath = path.join(tempDir, 'tms-ultimate-updater.log');
 
     const ps1Lines = [
       '$ErrorActionPreference = "SilentlyContinue"',
       `$installer = ${psSingleQuote(downloadedExe)}`,
       `$installedExe = ${psSingleQuote(installedExe)}`,
-      `$exeName = ${psSingleQuote(exeBaseName)}`,
+      `$installDir = ${psSingleQuote(installDir)}`,
+      `$logFile = ${psSingleQuote(logPath)}`,
       `$appPid = ${Number(process.pid) || 0}`,
-      'for ($i = 0; $i -lt 30; $i++) {',
-      '  $stillRunning = $false',
-      '  if ($appPid -gt 0 -and (Get-Process -Id $appPid -ErrorAction SilentlyContinue)) { $stillRunning = $true }',
-      '  if (-not $stillRunning -and $exeName -and (Get-Process -Name $exeName -ErrorAction SilentlyContinue)) { $stillRunning = $true }',
-      '  if (-not $stillRunning) { break }',
+      'function Write-Log($m) { Add-Content -LiteralPath $logFile -Value ("[" + (Get-Date -Format "s") + "] " + $m) }',
+      'Write-Log ("Updater started. Target=" + $installedExe + " Dir=" + $installDir)',
+      '$beforeMtime = if (Test-Path -LiteralPath $installedExe) { (Get-Item -LiteralPath $installedExe).LastWriteTimeUtc } else { [DateTime]::MinValue }',
+      'for ($i = 0; $i -lt 16; $i++) {',
+      '  $matching = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq $appPid -or ($_.Path -and $_.Path -ieq $installedExe) })',
+      '  if ($matching.Count -eq 0) { break }',
+      '  if ($i -ge 10) {',
+      '    foreach ($p in $matching) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }',
+      '  }',
       '  Start-Sleep -Milliseconds 500',
       '}',
-      'Start-Sleep -Milliseconds 800',
+      'Start-Sleep -Milliseconds 900',
     ];
 
     if (isPortable) {
       // Upgrading from legacy portable EXE -> launch interactive Setup Wizard so user installs cleanly
-      ps1Lines.push('Start-Process -FilePath $installer');
-    } else {
-      // Already installed via NSIS Setup -> silent in-place upgrade into existing folder, with visible wizard fallback
       ps1Lines.push(
-        '$proc = Start-Process -FilePath $installer -ArgumentList "/S" -Wait -PassThru',
-        'if ($proc -and $proc.ExitCode -eq 0) {',
+        'Write-Log "Portable mode detected -> launching visible Setup Wizard"',
+        'Start-Process -FilePath $installer'
+      );
+    } else {
+      // NSIS requires /D=<dir> to be the VERY LAST unquoted argument (even when path has spaces)
+      ps1Lines.push(
+        '$psi = New-Object System.Diagnostics.ProcessStartInfo',
+        '$psi.FileName = $installer',
+        '$psi.Arguments = "/S /D=" + $installDir',
+        '$psi.UseShellExecute = $false',
+        'Write-Log ("Running NSIS: " + $psi.Arguments)',
+        '$proc = [System.Diagnostics.Process]::Start($psi)',
+        '$exited = if ($proc) { $proc.WaitForExit(180000) } else { $false }',
+        '$exitCode = if ($exited) { $proc.ExitCode } else { -1 }',
+        'Start-Sleep -Milliseconds 1000',
+        '$afterMtime = if (Test-Path -LiteralPath $installedExe) { (Get-Item -LiteralPath $installedExe).LastWriteTimeUtc } else { [DateTime]::MinValue }',
+        'Write-Log ("NSIS finished. ExitCode=" + $exitCode + " Updated=" + ($afterMtime -gt $beforeMtime))',
+        'if ($exitCode -eq 0 -and $afterMtime -gt $beforeMtime -and (Test-Path -LiteralPath $installedExe)) {',
         '  Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
-        '  Start-Sleep -Milliseconds 700',
-        '  $fallbackExe = Join-Path $env:LOCALAPPDATA "Programs\\TMS Ultimate\\TMS Ultimate.exe"',
-        '  if (Test-Path -LiteralPath $installedExe) {',
-        '    Start-Process -FilePath $installedExe',
-        '  } elseif (Test-Path -LiteralPath $fallbackExe) {',
-        '    Start-Process -FilePath $fallbackExe',
-        '  }',
+        '  Start-Process -FilePath $installedExe',
         '} else {',
+        '  Write-Log "Silent upgrade did not update binary -> launching visible Setup Wizard"',
         '  Start-Process -FilePath $installer',
         '}'
       );
@@ -575,15 +654,16 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
     child.unref();
 
     setTimeout(() => {
-      app.exit(0);
-    }, 400);
+      app.quit();
+      setTimeout(() => app.exit(0), 1500);
+    }, 500);
 
     return {
       ok: true,
       restarting: true,
       message: isPortable
         ? 'Setup downloaded. Launching TMS Ultimate Setup Wizard...'
-        : 'Update downloaded. Installing update and restarting TMS Ultimate...',
+        : 'Update verified. Installing in-place and restarting TMS Ultimate...',
     };
   }
 

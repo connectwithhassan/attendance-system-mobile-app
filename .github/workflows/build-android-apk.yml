@@ -220,6 +220,8 @@ jobs:
               version: process.env.VERSION_NAME,
               build: Number(process.env.VERSION_CODE),
               tag: process.env.TAG,
+              apkReady: true,
+              windowsReady: false,
               apkUrl: `https://github.com/${process.env.REPO}/releases/download/${process.env.TAG}/TMS-Ultimate-v${process.env.VERSION_NAME}.apk`,
               latestApkUrl: `https://github.com/${process.env.REPO}/releases/latest/download/TMS-Ultimate-latest.apk`,
               exeUrl: `https://github.com/${process.env.REPO}/releases/download/${process.env.TAG}/TMS-Ultimate-Setup-v${process.env.VERSION_NAME}.exe`,
@@ -330,6 +332,33 @@ jobs:
           cp "$EXE_FILE" "release-out/TMS-Ultimate-Setup-latest.exe"
           cp "$EXE_FILE" "release-out/TMS-Ultimate-latest.exe"
 
+      - name: Update Auto-Update Manifest (latest.json with windowsReady=true)
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          TAG: ${{ steps.version.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          export COMMIT_MSG="$(git log -1 --pretty=%s)"
+          node -e '
+            const fs = require("fs");
+            const payload = {
+              version: process.env.VERSION_NAME,
+              build: Number(process.env.VERSION_CODE),
+              tag: process.env.TAG,
+              apkReady: true,
+              windowsReady: true,
+              apkUrl: `https://github.com/${process.env.REPO}/releases/download/${process.env.TAG}/TMS-Ultimate-v${process.env.VERSION_NAME}.apk`,
+              latestApkUrl: `https://github.com/${process.env.REPO}/releases/latest/download/TMS-Ultimate-latest.apk`,
+              exeUrl: `https://github.com/${process.env.REPO}/releases/download/${process.env.TAG}/TMS-Ultimate-Setup-v${process.env.VERSION_NAME}.exe`,
+              latestExeUrl: `https://github.com/${process.env.REPO}/releases/latest/download/TMS-Ultimate-Setup-latest.exe`,
+              releaseUrl: `https://github.com/${process.env.REPO}/releases/tag/${process.env.TAG}`,
+              notes: process.env.COMMIT_MSG || "Latest TMS Ultimate build",
+              publishedAt: new Date().toISOString()
+            };
+            fs.writeFileSync("release-out/latest.json", JSON.stringify(payload, null, 2));
+          '
+
       - name: Attach Windows Setup Installer to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -338,4 +367,5 @@ jobs:
             release-out/TMS-Ultimate-Setup-v${{ steps.version.outputs.version_name }}.exe
             release-out/TMS-Ultimate-Setup-latest.exe
             release-out/TMS-Ultimate-latest.exe
+            release-out/latest.json
           make_latest: true
