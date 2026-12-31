@@ -1,5 +1,5 @@
 appId: com.tmsultimate.payroll
-productName: TMS Ultimate
+productName: Attendify Pro
 directories:
   output: release-win
 files:
@@ -22,7 +22,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: TMS Ultimate
+  shortcutName: Attendify Pro
   runAfterFinish: true
   deleteAppDataOnUninstall: false
-  artifactName: TMS-Ultimate-Setup-v${version}.exe
+  artifactName: Attendify-Pro-Setup-v${version}.exe

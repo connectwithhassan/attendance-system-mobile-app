@@ -169,11 +169,11 @@ export function useAppUpdater() {
           const apkUrl =
             manifest.latestApkUrl ||
             manifest.apkUrl ||
-            `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.apk`;
+            `https://github.com/${targetRepo}/releases/latest/download/Attendify-Pro-latest.apk`;
           const exeUrl =
             manifest.latestExeUrl ||
             manifest.exeUrl ||
-            `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-Setup-latest.exe`;
+            `https://github.com/${targetRepo}/releases/latest/download/Attendify-Pro-Setup-latest.exe`;
           const hasUpdate = isRemoteNewer(latestVersion, latestBuild, APP_VERSION, APP_BUILD);
 
           if (isWindows && hasUpdate && manifest.windowsReady === false) {
@@ -215,19 +215,21 @@ export function useAppUpdater() {
 
         const assets = Array.isArray(release.assets) ? release.assets : [];
         const latestApkAsset =
+          assets.find((a) => a.name === 'Attendify-Pro-latest.apk') ||
           assets.find((a) => a.name === 'TMS-Ultimate-latest.apk') ||
           assets.find((a) => a.name?.toLowerCase().endsWith('.apk'));
         const latestExeAsset =
+          assets.find((a) => a.name === 'Attendify-Pro-Setup-latest.exe') ||
           assets.find((a) => a.name === 'TMS-Ultimate-Setup-latest.exe') ||
           assets.find((a) => a.name === 'TMS-Ultimate-latest.exe') ||
           assets.find((a) => a.name?.toLowerCase().endsWith('.exe'));
 
         const apkUrl =
           latestApkAsset?.browser_download_url ||
-          `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-latest.apk`;
+          `https://github.com/${targetRepo}/releases/latest/download/Attendify-Pro-latest.apk`;
         const exeUrl =
           latestExeAsset?.browser_download_url ||
-          `https://github.com/${targetRepo}/releases/latest/download/TMS-Ultimate-Setup-latest.exe`;
+          `https://github.com/${targetRepo}/releases/latest/download/Attendify-Pro-Setup-latest.exe`;
 
         const isNewer = isRemoteNewer(latestVersion, latestBuild, APP_VERSION, APP_BUILD);
 

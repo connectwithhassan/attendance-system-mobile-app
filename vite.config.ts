@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'TMS Ultimate — Payroll & Attendance',
-          short_name: 'TMS Payroll',
+          name: 'Attendify Pro — Payroll & Attendance',
+          short_name: 'Attendify Pro',
           description: 'Offline-ready biometric attendance and payroll automation system with ZKTeco sync, 70/30 salary calculation, and Excel/PDF export.',
           theme_color: '#0F172A',
           background_color: '#F8FAFC',
@@ -114,6 +114,7 @@ export default defineConfig(() => {
     },
     server: {
       hmr: process.env.DISABLE_HMR !== 'true',
+      ws: process.env.DISABLE_HMR === 'true' ? (false as const) : undefined,
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };

@@ -52,12 +52,12 @@ export async function saveExportedFile(
   mimeType: string,
   base64Data: string
 ): Promise<SavedExportResult> {
-  // 1. Inside Windows Desktop EXE: save directly to Downloads\TMS_Ultimate\ with file-lock detection
+  // 1. Inside Windows Desktop EXE: save directly to Downloads\Attendify_Pro\ with file-lock detection
   if (isRunningInsideWindowsExe() && window.tmsDesktop) {
     const res = await window.tmsDesktop.saveFile(filename, mimeType, base64Data);
     return {
       filename: res.filename || filename,
-      savedPath: res.savedPath || `Downloads\\TMS_Ultimate\\${filename}`,
+      savedPath: res.savedPath || `Downloads\\Attendify_Pro\\${filename}`,
       uri: res.uri || res.savedPath,
       mimeType,
       isNative: true,
@@ -65,7 +65,7 @@ export async function saveExportedFile(
     };
   }
 
-  // 2. Inside Android APK: save directly to real public Downloads/TMS_Ultimate folder!
+  // 2. Inside Android APK: save directly to real public Downloads/Attendify_Pro folder!
   if (Capacitor.isNativePlatform()) {
     const res = await FileExportNative.saveFile({
       filename,
@@ -74,7 +74,7 @@ export async function saveExportedFile(
     });
     return {
       filename: res.filename || filename,
-      savedPath: res.savedPath || `Downloads/TMS_Ultimate/${filename}`,
+      savedPath: res.savedPath || `Downloads/Attendify_Pro/${filename}`,
       uri: res.uri,
       mimeType,
       isNative: true,

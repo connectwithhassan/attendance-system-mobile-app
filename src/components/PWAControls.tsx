@@ -50,7 +50,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h3 className="font-display text-lg font-semibold text-slate-900">
-                  {isIOS ? 'Install on iPhone or iPad' : 'Install TMS Ultimate on Android'}
+                  {isIOS ? 'Install on iPhone or iPad' : 'Install Attendify Pro on Android'}
                 </h3>
                 <p className="mt-1 text-sm text-slate-600">
                   Run offline from your home screen with full-screen standalone navigation.
@@ -78,7 +78,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 </li>
                 <li className="flex gap-3">
                   <span className="font-mono font-semibold text-teal-700">03</span>
-                  <span>Tap Add to launch TMS Ultimate as a standalone mobile app.</span>
+                  <span>Tap Add to launch Attendify Pro as a standalone mobile app.</span>
                 </li>
               </ol>
             ) : (

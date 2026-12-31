@@ -18,6 +18,33 @@ const CHROME_MOBILE_UA = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/5
 
 app.userAgentFallback = CHROME_WIN_UA;
 
+// Preserve offline payroll data and Google Sign-In session when upgrading from legacy TMS Ultimate
+try {
+  const appDataRoot = app.getPath('appData');
+  const currentUserData = app.getPath('userData');
+  const legacyDirs = [
+    path.join(appDataRoot, 'TMS Ultimate'),
+    path.join(appDataRoot, 'tms-ultimate'),
+  ];
+  const sourceLegacy = legacyDirs.find((dir) => fs.existsSync(path.join(dir, 'Local Storage')));
+  if (
+    sourceLegacy &&
+    path.resolve(sourceLegacy) !== path.resolve(currentUserData) &&
+    !fs.existsSync(path.join(currentUserData, 'Local Storage'))
+  ) {
+    fs.mkdirSync(currentUserData, { recursive: true });
+    for (const entry of ['Local Storage', 'Partitions', 'IndexedDB', 'Session Storage']) {
+      const src = path.join(sourceLegacy, entry);
+      const dst = path.join(currentUserData, entry);
+      if (fs.existsSync(src) && !fs.existsSync(dst)) {
+        fs.cpSync(src, dst, { recursive: true });
+      }
+    }
+  }
+} catch {
+  // Non-fatal: continue normally if migration cannot run
+}
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -70,7 +97,7 @@ function fetchJsonNode(url, redirectCount = 0) {
       url,
       {
         headers: {
-          'User-Agent': 'TMS-Ultimate-Desktop-Updater',
+          'User-Agent': 'Attendify-Pro-Desktop-Updater',
           Accept: 'application/vnd.github+json',
           'Cache-Control': 'no-cache',
         },
@@ -142,7 +169,7 @@ function downloadFileAttempt(url, destPath, onProgress, redirectCount = 0) {
 
     const req = https.get(
       url,
-      { headers: { 'User-Agent': 'TMS-Ultimate-Desktop-Updater', 'Cache-Control': 'no-cache' } },
+      { headers: { 'User-Agent': 'Attendify-Pro-Desktop-Updater', 'Cache-Control': 'no-cache' } },
       (res) => {
         const status = res.statusCode || 0;
         if (
@@ -318,7 +345,7 @@ async function createMainWindow() {
     height: 820,
     minWidth: 960,
     minHeight: 640,
-    title: 'TMS Ultimate — Payroll & Attendance System',
+    title: 'Attendify Pro — Payroll & Attendance System',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     backgroundColor: '#F8FAFC',
@@ -405,7 +432,7 @@ ipcMain.handle('auth:googleSignIn', async (_event, { authUrl, redirectUri }) => 
       height: 680,
       parent: mainWindow || undefined,
       modal: Boolean(mainWindow),
-      title: 'Sign in with Google — TMS Ultimate',
+      title: 'Sign in with Google — Attendify Pro',
       autoHideMenuBar: true,
       backgroundColor: '#FFFFFF',
       webPreferences: {
@@ -545,7 +572,7 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   }
 
   const tempDir = app.getPath('temp');
-  const downloadedExe = path.join(tempDir, `TMS-Ultimate-Setup-update-${Date.now()}.exe`);
+  const downloadedExe = path.join(tempDir, `Attendify-Pro-Setup-update-${Date.now()}.exe`);
 
   const dl = await downloadFileWithProgress(downloadUrl, downloadedExe, (prog) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -574,8 +601,8 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
     const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
     const installedExe = process.execPath;
     const installDir = path.dirname(installedExe);
-    const ps1Path = path.join(tempDir, `tms-nsis-update-${Date.now()}.ps1`);
-    const logPath = path.join(tempDir, 'tms-ultimate-updater.log');
+    const ps1Path = path.join(tempDir, `attendify-nsis-update-${Date.now()}.ps1`);
+    const logPath = path.join(tempDir, 'attendify-pro-updater.log');
 
     const ps1Lines = [
       '$ErrorActionPreference = "SilentlyContinue"',
@@ -618,13 +645,15 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
         '$exited = if ($proc) { $proc.WaitForExit(180000) } else { $false }',
         '$exitCode = if ($exited) { $proc.ExitCode } else { -1 }',
         'Start-Sleep -Milliseconds 1000',
-        '$afterVer = if (Test-Path -LiteralPath $installedExe) { (Get-Item -LiteralPath $installedExe).VersionInfo.ProductVersion } else { "" }',
+        '$preferredExe = Join-Path $installDir "Attendify Pro.exe"',
+        '$launchExe = if (Test-Path -LiteralPath $preferredExe) { $preferredExe } else { $installedExe }',
+        '$afterVer = if (Test-Path -LiteralPath $launchExe) { (Get-Item -LiteralPath $launchExe).VersionInfo.ProductVersion } else { "" }',
         '$afterAsar = if (Test-Path -LiteralPath $asarPath) { (Get-Item -LiteralPath $asarPath).LastWriteTimeUtc } else { [DateTime]::MinValue }',
-        '$wasUpdated = ($afterVer -and $afterVer -ne $beforeVer) -or ($afterAsar -gt $beforeAsar)',
-        'Write-Log ("NSIS finished. ExitCode=" + $exitCode + " BeforeVer=" + $beforeVer + " AfterVer=" + $afterVer + " Updated=" + $wasUpdated)',
-        'if ($exitCode -eq 0 -and $wasUpdated -and (Test-Path -LiteralPath $installedExe)) {',
+        '$wasUpdated = ($afterVer -and $afterVer -ne $beforeVer) -or ($afterAsar -gt $beforeAsar) -or ($launchExe -ine $installedExe)',
+        'Write-Log ("NSIS finished. ExitCode=" + $exitCode + " BeforeVer=" + $beforeVer + " AfterVer=" + $afterVer + " Launch=" + $launchExe + " Updated=" + $wasUpdated)',
+        'if ($exitCode -eq 0 -and $wasUpdated -and (Test-Path -LiteralPath $launchExe)) {',
         '  Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
-        '  Start-Process -FilePath $installedExe',
+        '  Start-Process -FilePath $launchExe',
         '} else {',
         '  Write-Log "Silent upgrade did not update binary -> launching visible Setup Wizard"',
         '  Start-Process -FilePath $installer',
@@ -666,8 +695,8 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
       ok: true,
       restarting: true,
       message: isPortable
-        ? 'Setup downloaded. Launching TMS Ultimate Setup Wizard...'
-        : 'Update verified. Installing in-place and restarting TMS Ultimate...',
+        ? 'Setup downloaded. Launching Attendify Pro Setup Wizard...'
+        : 'Update verified. Installing in-place and restarting Attendify Pro...',
     };
   }
 
@@ -679,13 +708,13 @@ ipcMain.handle('app:installUpdate', async (_event, { downloadUrl }) => {
   };
 });
 
-// IPC: Save Excel/PDF/JSON directly to Windows Downloads\TMS_Ultimate\
+// IPC: Save Excel/PDF/JSON directly to Windows Downloads\Attendify_Pro\
 ipcMain.handle('file:save', async (_event, { filename, mimeType, base64Data }) => {
   const safeName = String(filename || 'report.bin')
     .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
     .trim();
   const downloadsDir = app.getPath('downloads');
-  const outDir = path.join(downloadsDir, 'TMS_Ultimate');
+  const outDir = path.join(downloadsDir, 'Attendify_Pro');
   fs.mkdirSync(outDir, { recursive: true });
   const targetPath = path.join(outDir, safeName);
 
@@ -705,7 +734,7 @@ ipcMain.handle('file:save', async (_event, { filename, mimeType, base64Data }) =
         `File "${safeName}" is currently open in Excel or a PDF viewer. Please close it and click Retry.`
       );
     }
-    throw new Error(err?.message || 'Failed to save file to Downloads\\TMS_Ultimate.');
+    throw new Error(err?.message || 'Failed to save file to Downloads\\Attendify_Pro.');
   }
 });
 

@@ -577,7 +577,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
               />
             ) : (
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-900 font-display text-xl font-bold text-white">
-                {(policy.companyName || 'T').trim().charAt(0).toUpperCase() || 'T'}
+                {(policy.companyName || 'A').trim().charAt(0).toUpperCase() || 'A'}
               </div>
             )}
           </div>
@@ -585,7 +585,7 @@ export const DeviceAndSetupView: React.FC<DeviceAndSetupViewProps> = ({
           <div className="min-w-0 flex-1 space-y-2.5">
             <div>
               <p className="text-sm font-semibold text-slate-900 truncate">
-                {policy.companyName?.trim() || 'TMS Ultimate'}
+                {policy.companyName?.trim() || 'Attendify Pro'}
               </p>
               <p className="text-xs text-slate-500">
                 {policy.companyLogoDataUrl

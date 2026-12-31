@@ -128,7 +128,7 @@ function sanitizeWorkspacePayload(
     : '17:30';
   const payload: Record<string, unknown> = {
     ownerId,
-    companyName: (policy.companyName || 'TMS Ultimate Enterprise').trim().slice(0, 120) || 'TMS Ultimate',
+    companyName: (policy.companyName || 'Attendify Pro').trim().slice(0, 120) || 'Attendify Pro',
     currencySymbol: (policy.currencySymbol || 'PKR').trim().slice(0, 8) || 'PKR',
     breakDeductionEnabled: Boolean(policy.breakDeductionEnabled),
     breakDeductionHours: clampNum(Number(policy.breakDeductionHours), 0, 4),

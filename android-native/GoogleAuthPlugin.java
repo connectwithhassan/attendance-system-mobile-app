@@ -90,7 +90,7 @@ public class GoogleAuthPlugin extends Plugin {
             topBar.setPadding(padH, padV, padH, padV);
 
             TextView title = new TextView(activity);
-            title.setText("Sign in with Google — TMS Ultimate");
+            title.setText("Sign in with Google — Attendify Pro");
             title.setTextColor(Color.WHITE);
             title.setTextSize(15);
             topBar.addView(

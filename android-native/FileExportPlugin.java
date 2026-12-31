@@ -24,7 +24,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Native Android file exporter that saves Excel (.xlsx), PDF (.pdf), and JSON backups
- * directly into the public Downloads/TMS_Ultimate folder and supports one-tap Open & Share.
+ * directly into the public Downloads/Attendify_Pro folder and supports one-tap Open & Share.
  */
 @CapacitorPlugin(name = "FileExport")
 public class FileExportPlugin extends Plugin {
@@ -78,7 +78,7 @@ public class FileExportPlugin extends Plugin {
     public void shareFile(PluginCall call) {
         final String uriStr = call.getString("uri", "");
         final String mimeType = call.getString("mimeType", "*/*");
-        final String title = call.getString("title", "Share TMS Ultimate Report");
+        final String title = call.getString("title", "Share Attendify Pro Report");
         if (uriStr == null || uriStr.isEmpty()) {
             call.reject("Missing file URI.");
             return;
@@ -109,7 +109,7 @@ public class FileExportPlugin extends Plugin {
             values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
             values.put(
                 MediaStore.Downloads.RELATIVE_PATH,
-                Environment.DIRECTORY_DOWNLOADS + "/TMS_Ultimate"
+                Environment.DIRECTORY_DOWNLOADS + "/Attendify_Pro"
             );
             values.put(MediaStore.Downloads.IS_PENDING, 1);
 
@@ -132,7 +132,7 @@ public class FileExportPlugin extends Plugin {
 
             result.put("ok", true);
             result.put("filename", safeName);
-            result.put("savedPath", "Downloads/TMS_Ultimate/" + safeName);
+            result.put("savedPath", "Downloads/Attendify_Pro/" + safeName);
             result.put("uri", uri.toString());
             result.put("mimeType", mimeType);
             return result;
@@ -143,7 +143,7 @@ public class FileExportPlugin extends Plugin {
         if (baseDir == null) {
             baseDir = getContext().getFilesDir();
         }
-        File outDir = new File(baseDir, "TMS_Ultimate");
+        File outDir = new File(baseDir, "Attendify_Pro");
         if (!outDir.exists()) {
             outDir.mkdirs();
         }

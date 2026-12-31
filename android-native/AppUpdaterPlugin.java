@@ -69,7 +69,7 @@ public class AppUpdaterPlugin extends Plugin {
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(readTimeoutMs);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "TMS-Ultimate-Android-Updater");
+            conn.setRequestProperty("User-Agent", "Attendify-Pro-Android-Updater");
             conn.setRequestProperty("Cache-Control", "no-cache");
             if (acceptHeader != null && !acceptHeader.isEmpty()) {
                 conn.setRequestProperty("Accept", acceptHeader);
@@ -184,7 +184,7 @@ public class AppUpdaterPlugin extends Plugin {
             res.put("needsPermission", true);
             res.put(
                 "message",
-                "Allow 'Install unknown apps' for TMS Ultimate in the screen that just opened, then tap Update Now again."
+                "Allow 'Install unknown apps' for Attendify Pro in the screen that just opened, then tap Update Now again."
             );
             call.resolve(res);
             return;
@@ -198,7 +198,7 @@ public class AppUpdaterPlugin extends Plugin {
             if (!dir.exists()) {
                 dir.mkdirs();
             }
-            File apkFile = new File(dir, "TMS-Ultimate-update.apk");
+            File apkFile = new File(dir, "Attendify-Pro-update.apk");
 
             Exception lastError = null;
             boolean downloadedOk = false;

@@ -16,7 +16,7 @@ export function getCurrentMonthYYYYMM(): string {
 }
 
 export const DEFAULT_POLICY: PayrollPolicy = {
-  companyName: 'TMS Ultimate Operations',
+  companyName: 'Attendify Pro',
   currencySymbol: 'PKR',
   breakDeductionEnabled: true,
   breakDeductionHours: 0.5, // 30-min break included inside 09:00–17:30 (8.5h window => 8.0h net)

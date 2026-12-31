@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.tmsultimate.payroll',
-  appName: 'TMS Ultimate',
+  appName: 'Attendify Pro',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

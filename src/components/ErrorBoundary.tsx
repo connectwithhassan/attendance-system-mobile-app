@@ -29,7 +29,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error('TMS Ultimate ErrorBoundary caught:', error, info.componentStack);
+    console.error('Attendify Pro ErrorBoundary caught:', error, info.componentStack);
   }
 
   render() {
@@ -54,7 +54,7 @@ export class ErrorBoundary extends React.Component<
               className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 cursor-pointer"
             >
               <RefreshCw className="h-4 w-4" />
-              <span>Reload TMS Ultimate</span>
+              <span>Reload Attendify Pro</span>
             </button>
           </div>
         </div>

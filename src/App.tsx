@@ -623,14 +623,14 @@ export default function App() {
               />
             ) : (
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 font-display text-sm font-bold text-white">
-                {(store.policy.companyName || 'T').trim().charAt(0).toUpperCase() || 'T'}
+                {(store.policy.companyName || 'A').trim().charAt(0).toUpperCase() || 'A'}
               </div>
             )}
             <span
-              title={store.policy.companyName || 'TMS Ultimate'}
+              title={store.policy.companyName || 'Attendify Pro'}
               className="font-display text-base font-bold tracking-tight text-slate-900 truncate whitespace-nowrap"
             >
-              {store.policy.companyName?.trim() || 'TMS Ultimate'}
+              {store.policy.companyName?.trim() || 'Attendify Pro'}
             </span>
           </div>
 
@@ -706,11 +706,11 @@ export default function App() {
                 />
               ) : (
                 <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 font-display text-xs font-bold text-white lg:hidden">
-                  {(store.policy.companyName || 'T').trim().charAt(0).toUpperCase() || 'T'}
+                  {(store.policy.companyName || 'A').trim().charAt(0).toUpperCase() || 'A'}
                 </div>
               )}
               <span className="font-display text-base font-bold tracking-tight text-slate-900 truncate whitespace-nowrap lg:text-lg">
-                <span className="lg:hidden">{store.policy.companyName?.trim() || 'TMS Ultimate'}</span>
+                <span className="lg:hidden">{store.policy.companyName?.trim() || 'Attendify Pro'}</span>
                 <span className="hidden lg:inline">{activeNavMeta.label}</span>
               </span>
             </div>
