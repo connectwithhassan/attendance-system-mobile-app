@@ -216,7 +216,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             >
               <div className="min-w-0">
                 <p className="text-sm font-medium text-slate-900">Attendance Workbook (.xlsx)</p>
-                <p className="text-xs text-slate-500">2 Sheets · Summary + Daily Logs (In 1 – Out 3)</p>
+                <p className="text-xs text-slate-500">Summary + 1 Separate Tab per Employee (In 1 – Out 3)</p>
               </div>
               <FileSpreadsheet className="h-5 w-5 shrink-0 text-emerald-700" />
             </button>
@@ -228,7 +228,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             >
               <div className="min-w-0">
                 <p className="text-sm font-medium text-slate-900">Attendance Report (.pdf)</p>
-                <p className="text-xs text-slate-500">Landscape A4 · Summary Page + Daily Logs</p>
+                <p className="text-xs text-slate-500">Landscape A4 · Summary + 1 Page per Employee</p>
               </div>
               <FileText className="h-5 w-5 shrink-0 text-rose-700" />
             </button>

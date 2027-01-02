@@ -42,11 +42,34 @@ function pdfToBase64(doc: jsPDF): string {
   return commaIdx >= 0 ? dataUri.slice(commaIdx + 1) : dataUri;
 }
 
+function makeUniqueExcelSheetName(
+  userId: number,
+  name: string,
+  usedLower: Set<string>
+): string {
+  const cleanedName = String(name || `User ${userId}`)
+    .replace(/[\\/?*[\]:]/g, ' ')
+    .replace(/^'+|'+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const baseRaw = `${userId} - ${cleanedName || `User ${userId}`}`;
+  let candidate = baseRaw.slice(0, 31).replace(/'+$/, '').trim();
+  if (!candidate) candidate = `User_${userId}`;
+
+  let suffix = 2;
+  while (usedLower.has(candidate.toLowerCase())) {
+    const tag = ` (${suffix})`;
+    candidate = `${baseRaw.slice(0, 31 - tag.length).replace(/'+$/, '').trim()}${tag}`;
+    suffix += 1;
+  }
+  usedLower.add(candidate.toLowerCase());
+  return candidate;
+}
+
 /**
  * 1. Attendance Report Excel (.xlsx)
- * Two sheets:
- *   - "Summary": Allowed Hrs, Work Hrs, %, Diff, Present, Missing Out, WFH/Leave, Absents
- *   - "Daily Logs": Date-by-date all punches from In 1 to Out 3
+ * - Multi-employee export: "Summary" sheet + 1 separate worksheet tab per employee with full daily logs
+ * - Single-employee export: Dedicated worksheet tab for the selected employee
  */
 export async function exportAttendanceExcel(
   reports: ComputedEmployeeReport[],
@@ -54,98 +77,150 @@ export async function exportAttendanceExcel(
   month: string
 ): Promise<SavedExportResult> {
   const wb = XLSX.utils.book_new();
+  const periodLabel = formatMonthLabel(month);
+  const usedSheetNames = new Set<string>();
 
-  // Sheet 1: Summary
-  const summaryRows = reports.map((r) => ({
-    'User ID': r.employee.userId,
-    'Employee Name': r.employee.name,
-    Department: r.employee.department,
-    Designation: r.employee.designation,
-    'Shift Hrs': r.employee.shiftHours,
-    'Weekly Offs (Policy)': r.policyWeeklyOffs,
-    'Working Days': r.workingDays,
-    'Allowed Hrs': r.allowedHours,
-    'Machine Hrs': r.totalMachineHours,
-    'Break Ded. Hrs': r.totalBreakDeduction,
-    'Holiday Credit Hrs': r.totalHolidayCredit,
-    'Final Work Hrs': r.finalWorkHours,
-    'Attendance %': Number(r.attendancePct.toFixed(1)),
-    'Hours Diff': r.hoursDiff,
-    'Present Days': r.presentDays,
-    'Multi-Punch Days': r.multiplePunchDays,
-    'Missing Out': r.missingOutDays,
-    'WFH / Paid Leave': r.wfhDays + r.paidLeaveDays,
-    'Official Holidays': r.officialHolidayDays,
-    Absents: r.absentDays,
-  }));
+  // Sheet 1: Summary (included when exporting multiple employees or when empty)
+  if (reports.length !== 1) {
+    const summaryRows = reports.map((r) => ({
+      'User ID': r.employee.userId,
+      'Employee Name': r.employee.name,
+      Department: r.employee.department,
+      Designation: r.employee.designation,
+      'Shift Hrs': r.employee.shiftHours,
+      'Weekly Offs (Policy)': r.policyWeeklyOffs,
+      'Working Days': r.workingDays,
+      'Allowed Hrs': r.allowedHours,
+      'Machine Hrs': r.totalMachineHours,
+      'Break Ded. Hrs': r.totalBreakDeduction,
+      'Holiday Credit Hrs': r.totalHolidayCredit,
+      'Final Work Hrs': r.finalWorkHours,
+      'Attendance %': Number(r.attendancePct.toFixed(1)),
+      'Hours Diff': r.hoursDiff,
+      'Present Days': r.presentDays,
+      'Multi-Punch Days': r.multiplePunchDays,
+      'Missing Out': r.missingOutDays,
+      'WFH / Paid Leave': r.wfhDays + r.paidLeaveDays,
+      'Official Holidays': r.officialHolidayDays,
+      Absents: r.absentDays,
+    }));
 
-  const summarySheet = XLSX.utils.json_to_sheet(summaryRows);
-  summarySheet['!cols'] = [
-    { wch: 9 },
-    { wch: 22 },
-    { wch: 16 },
-    { wch: 20 },
-    { wch: 10 },
-    { wch: 18 },
-    { wch: 13 },
-    { wch: 12 },
-    { wch: 12 },
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 13 },
-    { wch: 11 },
-    { wch: 12 },
-    { wch: 15 },
-    { wch: 12 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 10 },
-  ];
-  XLSX.utils.book_append_sheet(wb, summarySheet, 'Summary');
+    const summarySheet = XLSX.utils.json_to_sheet(summaryRows);
+    summarySheet['!cols'] = [
+      { wch: 9 },
+      { wch: 22 },
+      { wch: 16 },
+      { wch: 20 },
+      { wch: 10 },
+      { wch: 18 },
+      { wch: 13 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 14 },
+      { wch: 16 },
+      { wch: 14 },
+      { wch: 13 },
+      { wch: 11 },
+      { wch: 12 },
+      { wch: 15 },
+      { wch: 12 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 10 },
+    ];
+    XLSX.utils.book_append_sheet(wb, summarySheet, 'Summary');
+    usedSheetNames.add('summary');
+  }
 
-  // Sheet 2: Daily Logs (In 1 to Out 3)
-  const dailyRows = reports.flatMap((r) =>
-    r.dailyLogs.map((log) => ({
-      'User ID': log.userId,
-      'Employee Name': log.employeeName,
-      Department: log.department,
-      Date: log.date,
-      Day: log.dayShort,
-      Status: log.status,
-      'In 1': log.in1,
-      'Out 1': log.out1,
-      'In 2': log.in2,
-      'Out 2': log.out2,
-      'In 3': log.in3,
-      'Out 3': log.out3,
-      'Machine Hrs': log.machineHours,
-      'Break Ded.': log.breakDeduction,
-      'Final Hrs': log.finalHours,
-      Remarks: log.remarks,
-    }))
-  );
+  // Individual Employee Tabs: 1 separate tab per employee containing their daily attendance logs
+  reports.forEach((r) => {
+    const sheetName = makeUniqueExcelSheetName(
+      r.employee.userId,
+      r.employee.name,
+      usedSheetNames
+    );
 
-  const dailySheet = XLSX.utils.json_to_sheet(dailyRows);
-  dailySheet['!cols'] = [
-    { wch: 9 },
-    { wch: 22 },
-    { wch: 15 },
-    { wch: 12 },
-    { wch: 6 },
-    { wch: 25 },
-    { wch: 8 },
-    { wch: 8 },
-    { wch: 8 },
-    { wch: 8 },
-    { wch: 8 },
-    { wch: 8 },
-    { wch: 12 },
-    { wch: 11 },
-    { wch: 10 },
-    { wch: 28 },
-  ];
-  XLSX.utils.book_append_sheet(wb, dailySheet, 'Daily Logs');
+    const diffLabel = `${r.hoursDiff >= 0 ? '+' : ''}${r.hoursDiff.toFixed(2)} hrs`;
+    const rows: Array<Array<string | number>> = [
+      [`${policy.companyName} — ${r.employee.name} (ID #${r.employee.userId}) — Attendance Logs (${periodLabel})`],
+      [
+        `Department: ${r.employee.department}   |   Designation: ${r.employee.designation}   |   Shift: ${r.employee.shiftHours}h (Net ${r.effectiveShiftHours}h)   |   Weekly Off: ${r.employee.weeklyOffDay} (${r.policyWeeklyOffs}/wk)`,
+      ],
+      [
+        `Allowed Hrs: ${r.allowedHours.toFixed(2)}   |   Final Work Hrs: ${r.finalWorkHours.toFixed(2)} (${r.attendancePct.toFixed(1)}%)   |   Present: ${r.presentDays}   |   Missing Out: ${r.missingOutDays}   |   WFH/Leave: ${r.wfhDays + r.paidLeaveDays}   |   Holidays: ${r.officialHolidayDays}   |   Absents: ${r.absentDays}`,
+      ],
+      [],
+      [
+        'Date',
+        'Day',
+        'Status',
+        'In 1',
+        'Out 1',
+        'In 2',
+        'Out 2',
+        'In 3',
+        'Out 3',
+        'Machine Hrs',
+        'Break Ded.',
+        'Final Hrs',
+        'Remarks',
+      ],
+      ...r.dailyLogs.map((log) => [
+        log.date,
+        log.dayShort,
+        log.status,
+        log.in1 || '—',
+        log.out1 || '—',
+        log.in2 || '—',
+        log.out2 || '—',
+        log.in3 || '—',
+        log.out3 || '—',
+        log.machineHours,
+        log.breakDeduction,
+        log.finalHours,
+        log.remarks,
+      ]),
+      [
+        'TOTAL',
+        '',
+        `Working Days: ${r.workingDays}`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        r.totalMachineHours,
+        r.totalBreakDeduction,
+        r.finalWorkHours,
+        `Allowed: ${r.allowedHours.toFixed(2)} hrs · Diff: ${diffLabel}`,
+      ],
+    ];
+
+    const empSheet = XLSX.utils.aoa_to_sheet(rows);
+    empSheet['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 12 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 12 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 12 } },
+    ];
+    empSheet['!cols'] = [
+      { wch: 13 },
+      { wch: 6 },
+      { wch: 24 },
+      { wch: 9 },
+      { wch: 9 },
+      { wch: 9 },
+      { wch: 9 },
+      { wch: 9 },
+      { wch: 9 },
+      { wch: 12 },
+      { wch: 11 },
+      { wch: 11 },
+      { wch: 34 },
+    ];
+
+    XLSX.utils.book_append_sheet(wb, empSheet, sheetName);
+  });
 
   const safeCompany = policy.companyName.replace(/[^a-z0-9]+/gi, '_').slice(0, 24);
   const singleEmpSlug =
